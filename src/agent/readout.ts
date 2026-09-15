@@ -1,55 +1,50 @@
-// Capa de lectura entrenable: spikes de neuronas descendentes y MBONs → probabilidad de cada botón.
-// Se entrena con REINFORCE con baseline y trazas de elegibilidad, usando la misma recompensa
-// que llega al cerebro como azúcar y dopamina.
-
-import { ACTIONS } from '../tetris/engine'
+// Capa de lectura entrenable: actividad de neuronas del cerebro → probabilidad de cada colocación.
+// Se entrena con REINFORCE con baseline (la recompensa que también llega al cerebro como azúcar)
+// y por imitación cuando el maestro enseña la colocación correcta.
 
 export interface ReadoutParams {
   lr: number
-  lambda: number     // decaimiento de la traza de elegibilidad por decisión
   temperature: number
   baselineRate: number
-  imitationLr: number // cuánto copia al maestro en cada pista
+  imitationLr: number // cuánto copia al maestro en cada lección
 }
 
-export const DEFAULT_READOUT: ReadoutParams = { lr: 0.01, lambda: 0.9, temperature: 1, baselineRate: 0.01, imitationLr: 0.03 }
+export const DEFAULT_READOUT: ReadoutParams = { lr: 0.05, temperature: 1, baselineRate: 0.02, imitationLr: 0.1 }
 
 export class Readout {
   readonly nIn: number
-  readonly nOut = ACTIONS.length
+  readonly nOut: number
   readonly W: Float32Array
   readonly b: Float32Array
   readonly probs: Float32Array
   p: ReadoutParams
   baseline = 0
 
-  private readonly zW: Float32Array
-  private readonly zb: Float32Array
+  private lastX: Float32Array | null = null
+  private lastAction = -1
   private rng: () => number
 
-  constructor(nIn: number, params: Partial<ReadoutParams> = {}, rng: () => number = Math.random) {
+  constructor(nIn: number, nOut: number, params: Partial<ReadoutParams> = {}, rng: () => number = Math.random) {
     this.nIn = nIn
+    this.nOut = nOut
     this.p = { ...DEFAULT_READOUT, ...params }
     this.rng = rng
-    this.W = new Float32Array(this.nOut * nIn)
-    for (let k = 0; k < this.W.length; k++) this.W[k] = (rng() - 0.5) * 0.02
-    this.b = new Float32Array(this.nOut)
-    this.probs = new Float32Array(this.nOut)
-    this.zW = new Float32Array(this.W.length)
-    this.zb = new Float32Array(this.nOut)
+    this.W = new Float32Array(nOut * nIn)
+    for (let k = 0; k < this.W.length; k++) this.W[k] = (rng() - 0.5) * 0.01
+    this.b = new Float32Array(nOut)
+    this.probs = new Float32Array(nOut)
   }
 
-  private lastX: Float32Array | null = null
-
   /**
-   * Calcula la política, elige una acción y acumula su gradiente en la traza.
-   * Si el maestro fuerza una acción (`forced`), la traza se calcula para esa acción.
+   * Calcula la política sobre las salidas válidas (`valid[i] !== 0`), elige una y la recuerda
+   * para aprender después. Si el maestro fuerza una salida (`forced`), se elige esa.
    */
-  act(x: Float32Array, forced?: number): number {
+  act(x: Float32Array, valid: Uint8Array, forced?: number): number {
     this.lastX = x
     const { nIn, nOut, W, b, probs } = this
     let max = -Infinity
     for (let a = 0; a < nOut; a++) {
+      if (!valid[a]) { probs[a] = -Infinity; continue }
       let s = b[a]
       const row = a * nIn
       for (let j = 0; j < nIn; j++) s += W[row + j] * x[j]
@@ -57,54 +52,44 @@ export class Readout {
       if (probs[a] > max) max = probs[a]
     }
     let sum = 0
-    for (let a = 0; a < nOut; a++) { probs[a] = Math.exp(probs[a] - max); sum += probs[a] }
+    for (let a = 0; a < nOut; a++) { probs[a] = valid[a] ? Math.exp(probs[a] - max) : 0; sum += probs[a] }
     for (let a = 0; a < nOut; a++) probs[a] /= sum
-    let u = this.rng(), action = nOut - 1
-    for (let a = 0; a < nOut - 1; a++) {
+    let action = -1
+    let u = this.rng()
+    for (let a = 0; a < nOut; a++) {
+      if (!valid[a]) continue
+      action = a
       u -= probs[a]
-      if (u < 0) { action = a; break }
+      if (u < 0) break
     }
-    if (forced !== undefined) action = forced
-    // ∇ log π(a|x) = (1[a] - π) ⊗ x
-    const { zW, zb } = this
-    const lam = this.p.lambda
-    for (let k = 0; k < zW.length; k++) zW[k] *= lam
-    for (let o = 0; o < nOut; o++) {
-      const gradLogit = (o === action ? 1 : 0) - probs[o]
-      zb[o] = zb[o] * lam + gradLogit
-      const row = o * nIn
-      for (let j = 0; j < nIn; j++) zW[row + j] += gradLogit * x[j]
-    }
+    if (forced !== undefined && valid[forced]) action = forced
+    this.lastAction = action
     return action
   }
 
-  /** Aplica la recompensa recibida tras la última acción. */
-  learn(reward: number) {
-    const adv = reward - this.baseline
-    this.baseline += this.p.baselineRate * (reward - this.baseline)
-    if (adv === 0) return
-    const step = this.p.lr * adv
-    const { W, b, zW, zb } = this
-    for (let k = 0; k < W.length; k++) W[k] += step * zW[k]
-    for (let o = 0; o < b.length; o++) b[o] += step * zb[o]
-  }
-
-  /** Pista del maestro: acerca la política a la acción `target` (entropía cruzada) sin esperar recompensa. */
-  imitate(target: number) {
+  /** ∇ log π(a|x) escalado por `step`, sobre la última decisión. */
+  private push(step: number, target: number) {
     const x = this.lastX
-    if (!x) return
+    if (!x || target < 0) return
     const { nIn, nOut, W, b, probs } = this
-    const lr = this.p.imitationLr
     for (let o = 0; o < nOut; o++) {
-      const g = lr * ((o === target ? 1 : 0) - probs[o])
+      if (probs[o] === 0 && o !== target) continue
+      const g = step * ((o === target ? 1 : 0) - probs[o])
       b[o] += g
       const row = o * nIn
       for (let j = 0; j < nIn; j++) W[row + j] += g * x[j]
     }
   }
 
-  resetTrace() {
-    this.zW.fill(0)
-    this.zb.fill(0)
+  /** Recompensa recibida por la última decisión (REINFORCE con baseline). */
+  learn(reward: number) {
+    const adv = reward - this.baseline
+    this.baseline += this.p.baselineRate * (reward - this.baseline)
+    if (adv !== 0) this.push(this.p.lr * adv, this.lastAction)
+  }
+
+  /** Lección del maestro: acerca la política a `target` sin esperar recompensa. */
+  imitate(target: number) {
+    this.push(this.p.imitationLr, target)
   }
 }

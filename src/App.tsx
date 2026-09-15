@@ -3,7 +3,7 @@ import type { BrainInfo, Frame, Mode, WorkerIn, WorkerOut } from './agent/protoc
 import { FlyScene } from './scene/FlyScene'
 import { BoardCanvas } from './ui/BoardCanvas'
 import { BrainPanel } from './ui/BrainPanel'
-import { DecisionBars } from './ui/DecisionBars'
+import { ColumnBars, FlySays } from './ui/DecisionBars'
 import { LearningChart } from './ui/LearningChart'
 import { loadWeights, saveWeights } from './storage'
 import { BrainLegend, BrainView, loadNeurons, type NeuronCloud } from './scene/BrainView'
@@ -17,7 +17,7 @@ const AUTOSAVE_MS = 120_000
 
 export function App() {
   const worker = useRef<Worker | null>(null)
-  const [status, setStatus] = useState<Status>({ phase: 'loading', label: 'Iniciando', loaded: 0, total: 0 })
+  const [status, setStatus] = useState<Status>({ phase: 'loading', label: 'Starting', loaded: 0, total: 0 })
   const [info, setInfo] = useState<BrainInfo | null>(null)
   const [frame, setFrame] = useState<Frame | null>(null)
   const [shaping, setShaping] = useState(true)
@@ -44,11 +44,12 @@ export function App() {
           const saved = await loadWeights().catch(() => undefined)
           if (saved) {
             w.postMessage({ type: 'import', weights: saved } satisfies WorkerIn)
-            setNotice(`Se cargó lo aprendido (${saved.history.length} episodios)`)
+            setNotice(`Loaded what it had learned (${saved.history.length} episodes)`)
           }
-          // ?modo=ver o ?modo=rapido arranca solo
-          const auto = new URLSearchParams(location.search).get('modo')
-          if (auto === 'ver' || auto === 'rapido') w.postMessage({ type: 'mode', mode: auto === 'ver' ? 'watch' : 'fast' } satisfies WorkerIn)
+          // ?mode=watch or ?mode=fast starts by itself
+          const auto = new URLSearchParams(location.search).get('mode') ?? new URLSearchParams(location.search).get('modo')
+          if (auto === 'watch' || auto === 'ver') w.postMessage({ type: 'mode', mode: 'watch' } satisfies WorkerIn)
+          if (auto === 'fast' || auto === 'rapido') w.postMessage({ type: 'mode', mode: 'fast' } satisfies WorkerIn)
           break
         }
         case 'frame':
@@ -57,7 +58,7 @@ export function App() {
           break
         case 'weights':
           await saveWeights(m.weights)
-          setNotice(`Guardado · ${new Date().toLocaleTimeString()}`)
+          setNotice(`Saved · ${new Date().toLocaleTimeString()}`)
           break
         case 'error':
           setStatus({ phase: 'error', message: m.message })
@@ -79,28 +80,29 @@ export function App() {
   const setMode = (m: Mode) => send({ type: 'mode', mode: m })
   const d = frame?.decision ?? null
   const history = frame?.history ?? []
+  const ready = status.phase === 'ready'
 
   return (
     <div className="app">
       <header>
         <div>
           <h1>Flytris</h1>
-          <p className="subtitle">Una mosca de la fruta con su conectoma real aprendiendo Tetris</p>
+          <p className="subtitle">A fruit fly learning Tetris with its real connectome</p>
         </div>
         <div className="controls">
-          <button className={mode === 'watch' ? 'on' : ''} disabled={status.phase !== 'ready'} onClick={() => setMode('watch')}>▶ Ver</button>
-          <button className={mode === 'fast' ? 'on' : ''} disabled={status.phase !== 'ready'} onClick={() => setMode('fast')}>⏩ Entrenar rápido</button>
-          <button className={mode === 'pause' ? 'on' : ''} disabled={status.phase !== 'ready'} onClick={() => setMode('pause')}>⏸ Pausa</button>
+          <button className={mode === 'watch' ? 'on' : ''} disabled={!ready} onClick={() => setMode('watch')}>▶ Watch</button>
+          <button className={mode === 'fast' ? 'on' : ''} disabled={!ready} onClick={() => setMode('fast')}>⏩ Train fast</button>
+          <button className={mode === 'pause' ? 'on' : ''} disabled={!ready} onClick={() => setMode('pause')}>⏸ Pause</button>
           <label className="toggle">
             <input type="checkbox" checked={shaping} onChange={(e) => { setShaping(e.target.checked); send({ type: 'shaping', on: e.target.checked }) }} />
-            Pistas (huecos/altura)
+            Hints (holes/height)
           </label>
-          <label className="toggle" title="Fracción de piezas en las que un jugador clásico guía la pata de la mosca para enseñarle">
-            🎓 Maestro
+          <label className="toggle" title="Share of pieces where a classic Tetris player guides the fly's leg to teach it">
+            🎓 Teacher
             <input type="range" min={0} max={100} value={hint} onChange={(e) => { const v = Number(e.target.value); setHint(v); send({ type: 'hint', rate: v / 100 }) }} />
             {hint}%
           </label>
-          <button disabled={status.phase !== 'ready'} onClick={() => send({ type: 'export' })}>💾 Guardar</button>
+          <button disabled={!ready} onClick={() => send({ type: 'export' })}>💾 Save</button>
           {notice && <span className="notice">{notice}</span>}
         </div>
       </header>
@@ -119,26 +121,27 @@ export function App() {
         <section className="scene panel">
           <FlyScene action={d?.action ?? null} pressSeq={frame?.totalDecisions ?? 0} cleared={d?.cleared ?? 0} />
           <div className="scene-caption">
-            {mode === 'fast' ? `Entrenando · ${frame?.decisionsPerSecond.toFixed(0) ?? 0} decisiones/s` : 'Arrastra para girar la cámara'}
+            {mode === 'fast' ? `Training · ${frame?.decisionsPerSecond.toFixed(0) ?? 0} decisions/s` : 'Drag to rotate the camera'}
           </div>
         </section>
 
         <section className="game panel">
-          <BoardCanvas frame={frame} />
           <div className="stats">
-            <Stat label="Episodio" value={frame?.episode ?? 0} />
-            <Stat label="Líneas (solas / con maestro)" value={`${frame?.linesSolo ?? 0} / ${(frame?.lines ?? 0) - (frame?.linesSolo ?? 0)}`} />
-            <Stat label="Piezas" value={frame?.pieces ?? 0} />
-            <Stat label="Recompensa" value={d ? d.reward.toFixed(2) : '—'} highlight={d ? (d.reward > 0 ? 'good' : d.reward < 0 ? 'bad' : undefined) : undefined} />
-            <h3>¿Qué botón quiere pulsar?</h3>
-            <DecisionBars decision={d} />
+            <FlySays decision={d} />
+            <h3>Where does it want the piece?</h3>
+            <ColumnBars decision={d} />
+            <Stat label="Episode" value={frame?.episode ?? 0} />
+            <Stat label="Lines (solo / teacher)" value={`${frame?.linesSolo ?? 0} / ${(frame?.lines ?? 0) - (frame?.linesSolo ?? 0)}`} />
+            <Stat label="Pieces" value={frame?.pieces ?? 0} />
+            <Stat label="Reward" value={d ? d.reward.toFixed(2) : '—'} highlight={d ? (d.reward > 0 ? 'good' : d.reward < 0 ? 'bad' : undefined) : undefined} />
           </div>
+          <BoardCanvas frame={frame} />
         </section>
 
         <section className="brain-panel panel">
           <div className="row">
-            <h3>El cerebro de la mosca, en vivo</h3>
-            <span className="muted">{cloud ? `${cloud.n.toLocaleString()} neuronas en su posición real` : 'Cargando neuronas…'}</span>
+            <h3>The fly's brain, live</h3>
+            <span className="muted">{cloud ? `${cloud.n.toLocaleString()} neurons in their real positions` : 'Loading neurons…'}</span>
           </div>
           <div className="brain-3d">
             <BrainView cloud={cloud} activity={activity} />
@@ -149,23 +152,24 @@ export function App() {
 
         <section className="learning panel">
           <div className="row">
-            <h3>Aprendizaje</h3>
+            <h3>Learning</h3>
             <select value={metric} onChange={(e) => setMetric(e.target.value as typeof metric)}>
-              <option value="pieces">Piezas por episodio</option>
-              <option value="lines">Líneas por episodio</option>
-              <option value="linesSolo">Líneas sin maestro</option>
+              <option value="pieces">Pieces per episode</option>
+              <option value="lines">Lines per episode</option>
+              <option value="linesSolo">Lines without the teacher</option>
             </select>
           </div>
           <LearningChart history={history} baseline={info ? info.randomBaseline[metric === 'pieces' ? 'pieces' : 'lines'] : 0} metric={metric} />
           {info && (
             <p className="about">
-              {info.neurons.toLocaleString()} neuronas y {info.connections.toLocaleString()} conexiones reales de FlyWire,
-              simuladas como integrate-and-fire (Shiu et al. 2024). El tablero se proyecta en neuronas visuales columnares
-              de la médula (Tm20, Tm4, Tm3); al limpiar una línea se estimulan sus neuronas de azúcar y dopamina, que modifican{' '}
-              {info.plasticSynapses.toLocaleString()} sinapsis del cuerpo pedunculado. Una capa de lectura artificial
-              ({info.readoutInputs} neuronas → 7 botones) aprende con la misma recompensa. De vez en cuando un "maestro"
-              (jugador clásico) guía su pata para que vea cómo se limpia una línea y lo sienta como premio. El mapeo
-              tablero→ojo y la lectura son simplificaciones; aprende despacio.
+              {info.neurons.toLocaleString()} real neurons and {info.connections.toLocaleString()} connections from FlyWire, simulated
+              as integrate-and-fire (Shiu et al. 2024). The board is projected onto columnar visual neurons of the medulla
+              (Tm20, Tm4, Tm3); clearing a line stimulates its sugar and dopamine neurons, which modify{' '}
+              {info.plasticSynapses.toLocaleString()} mushroom-body synapses; topping out tastes bitter. For each piece, an artificial readout layer
+              ({info.readoutInputs} neurons → 48 placements) decides where the piece goes, then the fly presses the buttons to get it
+              there and learns from the same reward. Now and then a "teacher" (classic Tetris player) shows it where the piece should go
+              so it sees how a line is cleared and feels it as a reward. The board→eye mapping and the readout are
+              simplifications; it learns slowly.
             </p>
           )}
         </section>

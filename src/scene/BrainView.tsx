@@ -13,13 +13,13 @@ export interface NeuronCloud {
   radius: number
 }
 
-export const GROUP_NAMES = ['otras', 'visual', 'Kenyon', 'MBON', 'PAM (dopamina)', 'descendentes', 'azúcar', 'amargo']
+export const GROUP_NAMES = ['other', 'visual', 'Kenyon', 'MBON', 'PAM (dopamine)', 'descending', 'sugar', 'bitter']
 const GROUP_COLORS = ['#3d4a66', '#4da3ff', '#a06bff', '#ff5fd6', '#ffcc33', '#3ddc97', '#9be86b', '#ff5252']
   .map((c) => new THREE.Color(c))
 
 export async function loadNeurons(): Promise<NeuronCloud> {
   const res = await fetch(`${import.meta.env.BASE_URL}connectome/neurons.bin`)
-  if (!res.ok) throw new Error('No se pudo cargar neurons.bin; ejecuta "npm run data"')
+  if (!res.ok) throw new Error('Could not load neurons.bin; run "npm run data"')
   const buf = await res.arrayBuffer()
   const dv = new DataView(buf)
   const n = dv.getUint32(4, true)

@@ -169,6 +169,7 @@ def main() -> None:
         "KC": by_type(r"KC.*"),
         "MBON": by_type(r"MBON.*"),
         "DN": ann[ann.super_class == "descending"].idx.to_numpy(),
+        "VPN": ann[ann.super_class == "visual_projection"].idx.to_numpy(),
         "DNa01": by_type("DNa01"),
         "DNa02": by_type("DNa02"),
         "DNp01": by_type("DNp01"),
@@ -181,7 +182,7 @@ def main() -> None:
 
     retina_idx = np.unique([i for g in retinas.values() for ids in g.values() for i in ids])
     inputs = np.unique(np.concatenate([retina_idx, groups["sugar"], groups["bitter"]]))
-    outputs = np.unique(np.concatenate([groups["DN"], groups["MBON"], groups["PAM"], groups["KC"]]))
+    outputs = np.unique(np.concatenate([groups["DN"], groups["MBON"], groups["PAM"], groups["KC"], groups["VPN"]]))
     required = np.unique(np.concatenate([inputs, outputs]))
 
     # ── Selección de caminos entrada → salida ───────────────────────────────

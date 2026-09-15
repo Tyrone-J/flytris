@@ -46,21 +46,30 @@ main {
   grid-template-areas: 'scene game' 'brain learning';
 }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
-.scene { grid-area: scene; height: 520px; position: relative; padding: 0; overflow: hidden; }
+.scene { grid-area: scene; height: 680px; position: relative; padding: 0; overflow: hidden; }
 .scene-caption { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+.fly-says {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; margin-bottom: 8px;
+  background: #0d1016; border-left: 3px solid var(--line); border-radius: 6px; font-size: 14px;
+}
+.fly-says-main b { font-weight: 700; }
+.fly-says-sub { font-size: 11px; color: var(--muted); }
+.colbars { display: flex; gap: 3px; height: 54px; align-items: flex-end; margin-bottom: 10px; }
+.colbar { flex: 1; position: relative; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; background: #0d1016; border-radius: 3px; }
+.colbar-fill { display: block; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
+.colbar-label { font-size: 9px; color: var(--muted); text-align: center; line-height: 12px; }
 .game { grid-area: game; display: flex; gap: 14px; }
 .brain-panel { grid-area: brain; overflow-x: auto; }
 .learning { grid-area: learning; }
 .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .row h3 { margin: 0; }
 
-.board { background: #07080c; border: 1px solid var(--line); border-radius: 6px; flex: none; width: 240px; height: 480px; }
+.board { background: #07080c; border: 1px solid var(--line); border-radius: 6px; flex: none; width: 320px; height: 640px; max-width: 100%; }
 .stats { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .stat { display: flex; justify-content: space-between; padding: 6px 10px; background: #0d1016; border-radius: 6px; font-size: 13px; }
 .stat span { color: var(--muted); }
 .stat.good strong { color: var(--good); }
 .stat.bad strong { color: var(--bad); }
-.stats h3 { margin-top: 10px; }
 
 .bars { display: flex; flex-direction: column; gap: 4px; }
 .bar { display: grid; grid-template-columns: 92px 1fr 36px; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
@@ -82,7 +91,7 @@ main {
 
 @media (max-width: 960px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'scene' 'game' 'brain' 'learning'; }
-  .scene { height: 380px; }
+  .scene { height: 460px; }
 }
 @media (max-width: 520px) {
   .game { flex-direction: column; align-items: center; }

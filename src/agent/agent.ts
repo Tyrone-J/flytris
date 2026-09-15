@@ -1,20 +1,22 @@
-// La mosca completa: ve el tablero, piensa con el conectoma, pulsa un botón y siente la recompensa.
+// La mosca completa: ve el tablero, piensa con el conectoma dónde poner la pieza, pulsa los botones
+// para llevarla ahí y siente la recompensa.
 //
-// Cada decisión:
-//   1. el tablero se codifica en los fotorreceptores (VisualEncoder)
-//   2. la red LIF corre `windowMs` ms; si en la decisión anterior hubo recompensa, en esta ventana
-//      llegan también las "sensaciones": azúcar (neuronas sugar/water + PAM) o amargo (bitter)
-//   3. la capa de lectura convierte los spikes de DNs + MBONs en un botón
-//   4. el motor de Tetris ejecuta el botón y avanza `windowMs` de gravedad
-//   5. la dopamina medida en las PAM modifica las sinapsis KC→MBON y la recompensa entrena la lectura
+// Con cada pieza nueva:
+//   1. el tablero se codifica en las neuronas visuales (VisualEncoder) y la red LIF corre `windowMs` ms
+//   2. la capa de lectura convierte los spikes (descendentes + MBON + proyección visual) en una
+//      colocación: rotación y columna. Si hay lección, el maestro impone la suya y la mosca la copia
+//   3. en las decisiones siguientes la mosca pulsa un botón por ventana (girar, mover, soltar);
+//      el cerebro sigue corriendo con la vista del tablero
+//   4. al bloquear la pieza llega la recompensa: azúcar + PAM si es buena, amargo si es mala;
+//      la dopamina medida en las PAM modifica las sinapsis KC→MBON y la recompensa entrena la lectura
 
-import { ACTIONS, BOARD_COLS, BOARD_ROWS, TetrisEngine, mulberry32, type Action } from '../tetris/engine'
+import { BOARD_COLS, BOARD_ROWS, TetrisEngine, mulberry32, type Action } from '../tetris/engine'
 import { LifNetwork, type BrainData, type LifParams } from '../brain/lif'
 import { VisualEncoder } from './encoder'
 import type { ConnectomeIO } from './io'
 import type { SavedWeights } from './protocol'
 import { Readout, type ReadoutParams } from './readout'
-import { bestPlacement, teacherAction, type Placement } from './planner'
+import { N_PLACEMENTS, bestPlacement, listPlacements, placementIndex, teacherAction, type Placement } from './planner'
 
 export interface AgentOptions {
   windowMs: number
@@ -37,9 +39,10 @@ export const DEFAULT_AGENT: AgentOptions = {
   gravityMs: 1000,
   shaping: true,
   hintRate: 0.3,
-  sugarHz: 150,
-  bitterHz: 150,
-  pamHz: 60,
+  // El azúcar a 150 Hz (Shiu) incendia todo el cuerpo pedunculado; con menos, la sensación es más local.
+  sugarHz: 50,
+  bitterHz: 80,
+  pamHz: 40,
   dopamineEta: 0.02,
   seed: 1,
 }
@@ -54,13 +57,20 @@ export const ACTIVITY_GROUPS = ['visual', 'KC', 'MBON', 'PAM', 'DN', 'sugar', 'b
 export type ActivityGroup = (typeof ACTIVITY_GROUPS)[number]
 
 export interface DecisionResult {
+  /** Botón pulsado en esta ventana. */
   action: Action
-  actionIndex: number
-  probs: number[]
+  /** Colocación elegida para la pieza actual. */
+  target: { r: number; x: number } | null
+  /** Probabilidad que dio la mosca a esa colocación. */
+  confidence: number
+  /** Preferencia por columna (suma de probabilidades sobre rotaciones), 10 valores. */
+  columnProbs: number[]
+  /** true si la mosca acaba de elegir la colocación en esta ventana. */
+  thought: boolean
   reward: number
   cleared: number
   gameOver: boolean
-  /** true si esta acción la guió el maestro. */
+  /** true si esta pieza la guía el maestro. */
   guided: boolean
   /** Hz medios por grupo en esta ventana. */
   rates: Record<ActivityGroup, number>
@@ -101,14 +111,17 @@ export class FlyAgent {
   episode = 0
   linesSolo = 0
   private readonly rng: () => number
-  private plan: Placement | null = null
-  private lessonLeft = 0
-  private newPiece = true
-  private guidedSteps = 0
   private readonly encoder: VisualEncoder
   private readonly featureIdx: Int32Array
   private readonly features: Float32Array
+  private readonly valid = new Uint8Array(N_PLACEMENTS)
   private readonly groupIdx: Record<ActivityGroup, Int32Array>
+  private plan: Placement | null = null
+  private guided = false
+  private lessonLeft = 0
+  private steps = 0
+  private confidence = 0
+  private columnProbs: number[] = Array(BOARD_COLS).fill(0.1)
   private pendingReward = 0
   private pamBaseline = 0
   private episodeReward = 0
@@ -123,16 +136,17 @@ export class FlyAgent {
     this.rng = rng
     this.net = new LifNetwork(data, io.groups.KC, io.groups.MBON, this.opts.lif)
     this.net.seed(this.opts.seed)
-    this.engine = new TetrisEngine({ gravityMs: this.opts.gravityMs, rng })
+    // La bolsa de piezas es distinta en cada partida; la semilla solo fija la red y la capa de lectura.
+    this.engine = new TetrisEngine({ gravityMs: this.opts.gravityMs, rng: mulberry32((Math.random() * 2 ** 32) >>> 0) })
     this.engine.events = {
       onLinesCleared: (n) => { this.events.cleared += n },
       onLock: () => { this.events.locked = true },
       onGameOver: () => { this.events.over = true },
     }
     this.encoder = new VisualEncoder(io)
-    this.featureIdx = Int32Array.from(new Set([...io.groups.DN, ...io.groups.MBON]))
+    this.featureIdx = Int32Array.from(new Set([...io.groups.DN, ...io.groups.MBON, ...(io.groups.VPN ?? [])]))
     this.features = new Float32Array(this.featureIdx.length)
-    this.readout = new Readout(this.featureIdx.length, this.opts.readout, rng)
+    this.readout = new Readout(this.featureIdx.length, N_PLACEMENTS, this.opts.readout, rng)
 
     const visual = new Set<number>()
     for (const g of Object.values(io.retinas)) for (const row of g) for (const cell of row) for (const i of cell) visual.add(i)
@@ -161,11 +175,45 @@ export class FlyAgent {
     return idx.length ? (this.net.countGroup(idx) / idx.length) * (1000 / this.opts.windowMs) : 0
   }
 
+  /** Elige dónde va la pieza actual a partir de la actividad del cerebro (o del maestro). */
+  private think() {
+    const { engine, opts, features: f, valid } = this
+    const counts = this.net.counts
+    let norm = 0
+    for (let j = 0; j < f.length; j++) { f[j] = Math.log1p(counts[this.featureIdx[j]]); norm += f[j] * f[j] }
+    norm = Math.sqrt(norm) || 1
+    for (let j = 0; j < f.length; j++) f[j] /= norm
+
+    const placements = listPlacements(engine)
+    valid.fill(0)
+    for (const p of placements) valid[placementIndex(p)] = 1
+    if (placements.length === 0) { this.plan = { r: engine.piece.r, x: engine.piece.x, lines: 0, score: 0 }; return }
+
+    // Lecciones del maestro: varias piezas seguidas, porque una sola pieza bien puesta en un tablero
+    // desordenado casi nunca limpia una línea.
+    if (this.lessonLeft > 0) this.lessonLeft--
+    else if (opts.hintRate > 0 && this.rng() < opts.hintRate / (LESSON_PIECES * Math.max(0.05, 1 - opts.hintRate))) {
+      this.lessonLeft = LESSON_PIECES - 1
+    }
+    this.guided = this.lessonLeft > 0 || opts.hintRate >= 1
+    const best = this.guided ? bestPlacement(engine)! : null
+    const chosen = this.readout.act(f, valid, best ? placementIndex(best) : undefined)
+    if (best) this.readout.imitate(placementIndex(best))
+    this.plan = placements.find((p) => placementIndex(p) === chosen) ?? placements[0]
+    this.confidence = this.readout.probs[chosen]
+    const cols = Array(BOARD_COLS).fill(0)
+    for (const p of placements) cols[Math.min(BOARD_COLS - 1, Math.max(0, p.x + 1))] += this.readout.probs[placementIndex(p)]
+    this.columnProbs = cols
+    this.steps = 0
+  }
+
   decide(): DecisionResult {
     const { net, engine, opts } = this
+    if (engine.gameOver) this.endEpisode() // seguridad: nunca quedarse en una partida perdida
     const obs = engine.getObservation()
     this.encoder.encode(obs, net.inputRate)
     this.setSensation(this.pendingReward)
+    this.pendingReward = 0
 
     net.resetCounts()
     net.run(opts.windowMs)
@@ -176,60 +224,47 @@ export class FlyAgent {
     this.pamBaseline += 0.05 * (pamRate - this.pamBaseline)
     if (Math.abs(dopamine) > 0.05) net.applyDopamine(dopamine, opts.dopamineEta)
 
-    const f = this.features
-    const counts = net.counts
-    for (let j = 0; j < f.length; j++) f[j] = Math.log1p(counts[this.featureIdx[j]])
-
-    // Con cada pieza nueva, el maestro decide si guía la pata. Las pistas van en "lecciones" de varias
-    // piezas seguidas: una sola pieza bien puesta en un tablero desordenado casi nunca limpia una línea.
-    if (this.newPiece) {
-      this.newPiece = false
-      this.guidedSteps = 0
-      if (this.lessonLeft > 0) this.lessonLeft--
-      else if (opts.hintRate > 0 && this.rng() < opts.hintRate / (LESSON_PIECES * Math.max(0.05, 1 - opts.hintRate))) {
-        this.lessonLeft = LESSON_PIECES - 1
-      }
-      this.plan = this.lessonLeft > 0 || (opts.hintRate >= 1) ? bestPlacement(engine) : null
-    }
-    let teacher: number | undefined
-    if (this.plan) {
-      const a = this.guidedSteps++ > 15 ? 'hardDrop' : teacherAction(engine, this.plan)
-      teacher = ACTIONS.indexOf(a)
-    }
-    const actionIndex = this.readout.act(f, teacher)
-    if (teacher !== undefined) this.readout.imitate(teacher)
-    const action = ACTIONS[actionIndex]
+    const thought = this.plan === null
+    if (thought) this.think()
+    const action: Action = this.steps++ > 15 ? 'hardDrop' : teacherAction(engine, this.plan!)
 
     this.events = { cleared: 0, locked: false, over: false }
     engine.applyAction(action)
     engine.tick(opts.windowMs)
-    if (this.events.locked) {
-      this.newPiece = true
-      if (!this.plan) this.linesSolo += this.events.cleared
-    }
 
-    let reward = LINE_REWARD[Math.min(4, this.events.cleared)]
-    if (this.events.locked && opts.shaping) {
-      const feat = boardFeatures(engine.getObservation().board)
-      reward += -0.3 * (feat.holes - this.prevFeat.holes) - 0.03 * (feat.aggHeight - this.prevFeat.aggHeight - 4 + 10 * this.events.cleared)
-      this.prevFeat = feat
+    let reward = 0
+    if (this.events.locked) {
+      reward += LINE_REWARD[Math.min(4, this.events.cleared)]
+      if (opts.shaping) {
+        const feat = boardFeatures(engine.getObservation().board)
+        reward += -0.3 * (feat.holes - this.prevFeat.holes) - 0.03 * (feat.aggHeight - this.prevFeat.aggHeight - 4 + 10 * this.events.cleared)
+        // Cerca del top-out: cada pieza que deja la torre alta duele un poco, para que aprenda a bajarla.
+        if (feat.maxHeight > 10) reward -= 0.08 * (feat.maxHeight - 10)
+        this.prevFeat = feat
+      }
+      if (this.events.over) reward -= TOP_OUT_PENALTY
+      this.readout.learn(reward)
+      if (!this.guided) this.linesSolo += this.events.cleared
+      this.pendingReward = reward
+      this.plan = null
     }
-    if (this.events.locked && opts.shaping) {
-      // Cerca del top-out: cada pieza que deja la torre alta duele un poco, para que aprenda a bajarla.
-      const danger = boardFeatures(engine.getObservation().board).maxHeight - 10
-      if (danger > 0) reward -= 0.08 * danger
-    }
-    if (this.events.over) reward -= TOP_OUT_PENALTY
-    this.readout.learn(reward)
-    this.pendingReward = reward
     this.episodeReward += reward
     this.decisions++
 
     const rates = {} as Record<ActivityGroup, number>
     for (const g of ACTIVITY_GROUPS) rates[g] = this.groupRate(this.groupIdx[g])
     const result: DecisionResult = {
-      action, actionIndex, probs: Array.from(this.readout.probs), reward,
-      cleared: this.events.cleared, gameOver: this.events.over, guided: teacher !== undefined, rates, dopamine,
+      action,
+      target: this.plan ? { r: this.plan.r, x: this.plan.x } : null,
+      confidence: this.confidence,
+      columnProbs: this.columnProbs,
+      thought,
+      reward,
+      cleared: this.events.cleared,
+      gameOver: this.events.over,
+      guided: this.guided,
+      rates,
+      dopamine,
     }
     if (this.events.over) this.endEpisode()
     return result
@@ -244,9 +279,8 @@ export class FlyAgent {
     this.linesSolo = 0
     this.plan = null
     this.lessonLeft = 0
-    this.newPiece = true
+    this.guided = false
     this.engine.reset()
-    this.readout.resetTrace()
     // pendingReward se conserva: la mosca "siente" el top-out (amargo) al empezar la siguiente partida.
     this.episodeReward = 0
     this.decisions = 0
@@ -265,13 +299,15 @@ export class FlyAgent {
     }
   }
 
-  importWeights(s: SavedWeights) {
+  /** Devuelve false si lo guardado no corresponde a este cerebro/lectura. */
+  importWeights(s: SavedWeights): boolean {
+    if (s.W.length !== this.readout.W.length || s.plastic.length !== this.net.plasticCount) return false
     this.net.setPlasticWeights(s.plastic)
-    if (s.W.length !== this.readout.W.length) throw new Error('capa de lectura de tamaño distinto')
     this.readout.W.set(s.W)
     this.readout.b.set(s.b)
     this.readout.baseline = s.baseline
     this.episode = s.episode
     this.history.splice(0, this.history.length, ...s.history)
+    return true
   }
 }

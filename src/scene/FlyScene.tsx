@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, RoundedBox, Sparkles } from '@react-three/drei'
 import * as THREE from 'three'
@@ -37,6 +37,19 @@ function Button({ position, color, pressed }: { position: THREE.Vector3; color: 
   )
 }
 
+/** Chispas de premio: visibles solo mientras no haya pasado `until`. */
+function RewardSparkles({ until }: { until: MutableRefObject<number> }) {
+  const ref = useRef<THREE.Group>(null)
+  useFrame(() => {
+    if (ref.current) ref.current.visible = performance.now() < until.current
+  })
+  return (
+    <group ref={ref} visible={false}>
+      <Sparkles count={50} scale={[2.5, 1.5, 2.5]} position={[0, 0.2, 0]} size={6} speed={2} color="#ffd866" />
+    </group>
+  )
+}
+
 /** Control: una placa con un botón bajo cada pata de la mosca. */
 function Controller({ claws, pressed }: { claws: ClawPositions; pressed: Action | null }) {
   const pts = Object.values(claws)
@@ -68,15 +81,12 @@ function Controller({ claws, pressed }: { claws: ClawPositions; pressed: Action 
 export function FlyScene({ action, pressSeq, cleared }: { action: Action | null; pressSeq: number; cleared: number }) {
   const [claws, setClaws] = useState<ClawPositions | null>(null)
   const [pressed, setPressed] = useState<Action | null>(null)
-  const [happy, setHappy] = useState(false)
+  const sparkUntil = useRef(0)
   const onTap = useCallback((a: Action, down: boolean) => setPressed(down ? a : null), [])
 
-  // Chispas doradas solo al limpiar una línea, y cortas (< 1 s).
+  // Chispas doradas solo al limpiar una línea; desaparecen en menos de 1 s (reloj, no estado de React).
   useEffect(() => {
-    if (cleared <= 0) return
-    setHappy(true)
-    const id = setTimeout(() => setHappy(false), 600)
-    return () => clearTimeout(id)
+    if (cleared > 0) sparkUntil.current = performance.now() + 800
   }, [cleared, pressSeq])
 
   return (
@@ -94,7 +104,7 @@ export function FlyScene({ action, pressSeq, cleared }: { action: Action | null;
       <spotLight position={[-2, 5, -5]} intensity={12} angle={0.45} penumbra={0.8} color="#ffffff" target-position={[0, 0, 0]} />
       <FlyModel action={action} pressSeq={pressSeq} cleared={cleared} onReady={setClaws} onTap={onTap} />
       {claws && <Controller claws={claws} pressed={pressed} />}
-      {happy && <Sparkles count={60} scale={[2.5, 1.5, 2.5]} position={[0, 0.2, 0]} size={6} speed={1.5} color="#ffd866" />}
+      <RewardSparkles until={sparkUntil} />
       <mesh rotation-x={-Math.PI / 2} position={[0, -1.75, 0]} receiveShadow>
         <circleGeometry args={[9, 64]} />
         <meshStandardMaterial color="#10131b" roughness={0.9} />

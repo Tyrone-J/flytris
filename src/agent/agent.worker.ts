@@ -20,7 +20,7 @@ let dps = 0
 
 async function fetchWithProgress(url: string, label: string): Promise<ArrayBuffer> {
   const res = await fetch(url)
-  if (!res.ok) throw new Error(`No se pudo cargar ${url} (${res.status}). ¿Ejecutaste "npm run data"?`)
+  if (!res.ok) throw new Error(`Could not load ${url} (${res.status}). Did you run "npm run data"?`)
   const totalBytes = Number(res.headers.get('content-length') ?? 0)
   if (!res.body) return res.arrayBuffer()
   const reader = res.body.getReader()
@@ -104,10 +104,10 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     switch (msg.type) {
       case 'init': {
         const base = import.meta.env.BASE_URL
-        const ioBuf = await fetchWithProgress(`${base}connectome/io.json`, 'Anotaciones de neuronas')
+        const ioBuf = await fetchWithProgress(`${base}connectome/io.json`, 'Neuron annotations')
         const io = JSON.parse(new TextDecoder().decode(ioBuf)) as ConnectomeIO
-        const bin = await fetchWithProgress(`${base}connectome/brain.bin`, 'Conectoma (sinapsis)')
-        post({ type: 'progress', label: 'Construyendo la red neuronal', loaded: 0, total: 0 })
+        const bin = await fetchWithProgress(`${base}connectome/brain.bin`, 'Connectome (synapses)')
+        post({ type: 'progress', label: 'Building the neural network', loaded: 0, total: 0 })
         agent = new FlyAgent(parseBrainBin(bin), io, msg.options)
         const baseline = randomBaseline(30, agent.opts.windowMs, agent.opts.gravityMs)
         post({
@@ -138,7 +138,7 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         break
       case 'import':
         if (agent) {
-          agent.importWeights(msg.weights)
+          if (!agent.importWeights(msg.weights)) console.warn('Saved weights do not match this brain; starting fresh')
           post({ type: 'frame', frame: makeFrame() })
         }
         break

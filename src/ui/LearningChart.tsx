@@ -30,11 +30,11 @@ export function LearningChart({ history, baseline, metric }: { history: EpisodeS
     ctx.beginPath(); ctx.moveTo(pad, y(baseline)); ctx.lineTo(W, y(baseline)); ctx.stroke()
     ctx.setLineDash([])
     ctx.fillStyle = 'rgba(255,120,120,0.9)'
-    ctx.fillText('azar', W - 30, y(baseline) - 4)
+    ctx.fillText('random', W - 42, y(baseline) - 4)
 
     if (ys.length === 0) {
       ctx.fillStyle = 'rgba(230,232,236,0.5)'
-      ctx.fillText('Aún no ha terminado ningún episodio', pad + 8, H / 2)
+      ctx.fillText('No episode finished yet', pad + 8, H / 2)
       return
     }
     ctx.fillStyle = 'rgba(120,200,255,0.35)'

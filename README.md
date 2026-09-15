@@ -31,7 +31,7 @@ Tablero ─► neuronas visuales Tm20/Tm4/Tm3 (tasas Poisson)
               │
 recompensa ─► neuronas de azúcar + PAM ─► dopamina ─► plasticidad KC→MBON
               │
-spikes de neuronas descendentes + MBON ─► capa de lectura (softmax) ─► botón ─► Tetris
+spikes de descendentes + MBON + proyección visual ─► capa de lectura ─► colocación de la pieza ─► botones ─► Tetris
 ```
 
 - **Conectoma**: `scripts/build_connectome.py` toma el conectoma v783 (138.639 neuronas, 15 M conexiones),
@@ -43,12 +43,15 @@ spikes de neuronas descendentes + MBON ─► capa de lectura (softmax) ─► b
   ordenadas por su posición en el ojo.
 - **Recompensa** (`src/agent/agent.ts`): +1/3/5/8 por 1-4 líneas, −2 al perder y pistas pequeñas y desactivables
   por huecos y altura. Positiva → azúcar + PAM; negativa → neuronas de amargo.
+- **Decisión por pieza** (`src/agent/agent.ts`): con cada pieza nueva, la mosca mira el tablero, su cerebro corre
+  100 ms y una capa de lectura (spikes de neuronas descendentes, MBON y de proyección visual → 48 colocaciones:
+  4 giros × 12 columnas) decide dónde va la pieza. Después pulsa un botón por ventana (girar, mover, soltar) para
+  llevarla ahí, con el cerebro corriendo todo el tiempo. La recompensa llega al bloquear la pieza.
 - **Aprendizaje**: la dopamina medida en las PAM deprime las sinapsis KC→MBON activas (regla de tres factores),
-  y una capa de lectura artificial se entrena con REINFORCE usando la misma recompensa.
-- **Maestro** (`src/agent/planner.ts`): en una fracción de las piezas (control "Maestro", 30 % por defecto) un
-  jugador clásico (heurística de Dellacherie) guía la pata de la mosca. La mosca ve el tablero, siente la
-  recompensa cuando el maestro limpia una línea y copia la acción (imitación). Las líneas se cuentan por separado:
-  "solas" y "con maestro".
+  y la capa de lectura se entrena con REINFORCE usando la misma recompensa.
+- **Maestro** (`src/agent/planner.ts`): en lecciones de 10 piezas seguidas (control "Teacher", 30 % de las piezas
+  por defecto) un jugador clásico (heurística de Dellacherie) le enseña dónde va la pieza; la mosca la lleva ahí,
+  siente la recompensa y copia la decisión (imitación). Las líneas se cuentan por separado: "solas" y "con maestro".
 - **Cerebro en vivo** (`src/scene/BrainView.tsx`): las 50.000 neuronas en su posición anatómica real
   (`public/connectome/neurons.bin`), coloreadas por grupo y encendidas según sus spikes en cada decisión.
 - **Mosca 3D** (`src/scene/FlyModel.tsx`): modelo de flybody reconstruido desde su MJCF. Cada botón está bajo

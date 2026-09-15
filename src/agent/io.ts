@@ -14,6 +14,8 @@ export interface ConnectomeIO {
     KC: number[]
     MBON: number[]
     DN: number[]
+    /** Neuronas de proyección visual (LC, LPLC…): del lóbulo óptico al cerebro central. */
+    VPN: number[]
     DNa01: number[]
     DNa02: number[]
     DNp01: number[]

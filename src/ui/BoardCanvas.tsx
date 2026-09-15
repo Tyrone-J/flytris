@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { BOARD_COLS, BOARD_ROWS, PIECE_COLORS, PIECE_KEYS } from '../tetris/engine'
 import type { Frame } from '../agent/protocol'
 
-const CELL = 24
+const CELL = 32
 
 function colorOf(v: number) {
   return PIECE_COLORS[PIECE_KEYS[v - 1]] ?? '#8a8f98'
@@ -54,9 +54,9 @@ export function BoardCanvas({ frame }: { frame: Frame | null }) {
       ctx.fillStyle = `rgba(255, 70, 70, ${0.45 * (1 - sinceOver / 700)})`
       ctx.fillRect(0, 0, BOARD_COLS * CELL, BOARD_ROWS * CELL)
       ctx.fillStyle = '#fff'
-      ctx.font = 'bold 18px system-ui, sans-serif'
+      ctx.font = 'bold 22px system-ui, sans-serif'
       ctx.textAlign = 'center'
-      ctx.fillText('TOP OUT · amargo', (BOARD_COLS * CELL) / 2, (BOARD_ROWS * CELL) / 2)
+      ctx.fillText('TOP OUT · bitter', (BOARD_COLS * CELL) / 2, (BOARD_ROWS * CELL) / 2)
     }
   }, [frame])
 

@@ -3,12 +3,12 @@ import { ACTIVITY_GROUPS, type ActivityGroup, type DecisionResult } from '../age
 
 const LABELS: Record<ActivityGroup, string> = {
   visual: 'Visual (Tm)',
-  KC: 'Células de Kenyon',
-  MBON: 'MBON (salida MB)',
-  PAM: 'PAM (dopamina)',
-  DN: 'Descendentes',
-  sugar: 'Azúcar',
-  bitter: 'Amargo',
+  KC: 'Kenyon cells',
+  MBON: 'MBON (MB output)',
+  PAM: 'PAM (dopamine)',
+  DN: 'Descending',
+  sugar: 'Sugar',
+  bitter: 'Bitter',
 }
 
 const HUE: Record<ActivityGroup, number> = { visual: 200, KC: 270, MBON: 300, PAM: 45, DN: 160, sugar: 95, bitter: 0 }
@@ -51,7 +51,7 @@ export function BrainPanel({ decision }: { decision: DecisionResult | null }) {
     })
     const y0 = ACTIVITY_GROUPS.length * ROW_H + 18
     ctx.fillStyle = 'rgba(230,232,236,0.75)'
-    ctx.fillText('Dopamina', 0, y0)
+    ctx.fillText('Dopamine', 0, y0)
     ctx.strokeStyle = 'hsl(45, 95%, 60%)'
     ctx.beginPath()
     da.current.forEach((v, i) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BOARD_COLS, TOTAL_ROWS, TetrisEngine, mulberry32 } from '../tetris/engine'
-import { bestPlacement, teacherAction } from './planner'
+import { N_PLACEMENTS, bestPlacement, listPlacements, placementIndex, teacherAction } from './planner'
 
 describe('maestro', () => {
   it('encuentra la colocación que limpia una línea y la ejecuta', () => {
@@ -17,5 +17,15 @@ describe('maestro', () => {
       if (a === 'hardDrop') break
     }
     expect(cleared).toBe(1)
+  })
+
+  it('los índices de colocación son únicos y caben en la salida', () => {
+    const e = new TetrisEngine({ rng: mulberry32(2) })
+    e.piece = e._spawnPiece('T')
+    const ps = listPlacements(e)
+    const idx = ps.map(placementIndex)
+    expect(new Set(idx).size).toBe(ps.length)
+    expect(Math.max(...idx)).toBeLessThan(N_PLACEMENTS)
+    expect(Math.min(...idx)).toBeGreaterThanOrEqual(0)
   })
 })
