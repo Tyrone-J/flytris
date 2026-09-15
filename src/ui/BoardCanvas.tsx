@@ -1,0 +1,64 @@
+import { useEffect, useRef } from 'react'
+import { BOARD_COLS, BOARD_ROWS, PIECE_COLORS, PIECE_KEYS } from '../tetris/engine'
+import type { Frame } from '../agent/protocol'
+
+const CELL = 24
+
+function colorOf(v: number) {
+  return PIECE_COLORS[PIECE_KEYS[v - 1]] ?? '#8a8f98'
+}
+
+function block(ctx: CanvasRenderingContext2D, r: number, c: number, color: string) {
+  const x = c * CELL, y = r * CELL
+  ctx.fillStyle = color
+  ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2)
+  ctx.fillStyle = 'rgba(255,255,255,0.18)'
+  ctx.fillRect(x + 1, y + 1, CELL - 2, 4)
+}
+
+export function BoardCanvas({ frame }: { frame: Frame | null }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const flash = useRef(0)
+  const topOut = useRef(0)
+
+  useEffect(() => {
+    if (frame?.decision?.cleared) flash.current = performance.now()
+    if (frame?.decision?.gameOver) topOut.current = performance.now()
+  }, [frame])
+
+  useEffect(() => {
+    const ctx = ref.current?.getContext('2d')
+    if (!ctx || !frame) return
+    ctx.clearRect(0, 0, BOARD_COLS * CELL, BOARD_ROWS * CELL)
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)'
+    for (let c = 1; c < BOARD_COLS; c++) { ctx.beginPath(); ctx.moveTo(c * CELL, 0); ctx.lineTo(c * CELL, BOARD_ROWS * CELL); ctx.stroke() }
+    for (let r = 1; r < BOARD_ROWS; r++) { ctx.beginPath(); ctx.moveTo(0, r * CELL); ctx.lineTo(BOARD_COLS * CELL, r * CELL); ctx.stroke() }
+    for (let r = 0; r < BOARD_ROWS; r++)
+      for (let c = 0; c < BOARD_COLS; c++) {
+        const v = frame.board[r * BOARD_COLS + c]
+        if (v) block(ctx, r, c, colorOf(v))
+      }
+    const pieceColor = PIECE_COLORS[frame.piece] ?? '#fff'
+    ctx.globalAlpha = 0.25
+    for (const [r, c] of frame.ghostCells) block(ctx, r, c, pieceColor)
+    ctx.globalAlpha = 1
+    for (const [r, c] of frame.pieceCells) block(ctx, r, c, pieceColor)
+    const since = performance.now() - flash.current
+    if (since < 400) {
+      ctx.fillStyle = `rgba(255, 214, 102, ${0.35 * (1 - since / 400)})`
+      ctx.fillRect(0, 0, BOARD_COLS * CELL, BOARD_ROWS * CELL)
+    }
+    // Top-out: destello rojo, la "sensación mala"
+    const sinceOver = performance.now() - topOut.current
+    if (sinceOver < 700) {
+      ctx.fillStyle = `rgba(255, 70, 70, ${0.45 * (1 - sinceOver / 700)})`
+      ctx.fillRect(0, 0, BOARD_COLS * CELL, BOARD_ROWS * CELL)
+      ctx.fillStyle = '#fff'
+      ctx.font = 'bold 18px system-ui, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText('TOP OUT · amargo', (BOARD_COLS * CELL) / 2, (BOARD_ROWS * CELL) / 2)
+    }
+  }, [frame])
+
+  return <canvas ref={ref} className="board" width={BOARD_COLS * CELL} height={BOARD_ROWS * CELL} />
+}

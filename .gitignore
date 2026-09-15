@@ -137,6 +137,11 @@ dist
 !.yarn/sdks
 !.yarn/versions
 
+# Flytris: datos descargados/generados (npm run data)
+data/
+public/connectome/
+public/fly/
+
 # Vite files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*

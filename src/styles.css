@@ -1,0 +1,90 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0d12;
+  --panel: #12151c;
+  --line: #232734;
+  --text: #e6e8ec;
+  --muted: #8b90a0;
+  --accent: #78c8ff;
+  --good: #7ee08a;
+  --bad: #ff7a7a;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+
+.app { max-width: 1400px; margin: 0 auto; padding: 16px; }
+
+header {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  margin-bottom: 12px;
+}
+h1 { margin: 0; font-size: 24px; letter-spacing: 0.02em; }
+.subtitle { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button, select {
+  background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.4; cursor: default; }
+button.on { background: #1d3448; border-color: var(--accent); }
+.toggle { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.notice { font-size: 12px; color: var(--muted); }
+
+.loading, .error { padding: 12px; border-radius: 8px; margin-bottom: 12px; background: var(--panel); border: 1px solid var(--line); }
+.error { border-color: var(--bad); color: var(--bad); }
+.progress { height: 6px; background: var(--line); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--accent); }
+
+main {
+  display: grid; gap: 12px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  grid-template-areas: 'scene game' 'brain learning';
+}
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }
+.scene { grid-area: scene; height: 520px; position: relative; padding: 0; overflow: hidden; }
+.scene-caption { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+.game { grid-area: game; display: flex; gap: 14px; }
+.brain-panel { grid-area: brain; overflow-x: auto; }
+.learning { grid-area: learning; }
+.row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.row h3 { margin: 0; }
+
+.board { background: #07080c; border: 1px solid var(--line); border-radius: 6px; flex: none; width: 240px; height: 480px; }
+.stats { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.stat { display: flex; justify-content: space-between; padding: 6px 10px; background: #0d1016; border-radius: 6px; font-size: 13px; }
+.stat span { color: var(--muted); }
+.stat.good strong { color: var(--good); }
+.stat.bad strong { color: var(--bad); }
+.stats h3 { margin-top: 10px; }
+
+.bars { display: flex; flex-direction: column; gap: 4px; }
+.bar { display: grid; grid-template-columns: 92px 1fr 36px; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.bar.chosen { color: var(--text); font-weight: 600; }
+.bar-track { height: 8px; background: #0d1016; border-radius: 4px; overflow: hidden; }
+.bar-fill { display: block; height: 100%; border-radius: 4px; transition: width 80ms linear; }
+.bar-value { text-align: right; font-variant-numeric: tabular-nums; }
+
+.brain { width: 100%; min-width: 520px; height: auto; }
+.brain-3d { height: 300px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); margin-bottom: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); margin-bottom: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.muted { font-size: 12px; color: var(--muted); }
+.hint-badge { font-size: 12px; color: #ffd866; background: rgba(255, 216, 102, 0.1); border: 1px solid rgba(255, 216, 102, 0.3); border-radius: 6px; padding: 3px 8px; margin-bottom: 4px; }
+.toggle input[type='range'] { width: 90px; accent-color: var(--accent); }
+.chart { width: 100%; height: auto; }
+.about { font-size: 12px; line-height: 1.5; color: var(--muted); margin: 8px 0 0; }
+
+@media (max-width: 960px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'scene' 'game' 'brain' 'learning'; }
+  .scene { height: 380px; }
+}
+@media (max-width: 520px) {
+  .game { flex-direction: column; align-items: center; }
+  .stats { width: 100%; }
+}
