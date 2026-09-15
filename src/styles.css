@@ -64,7 +64,52 @@ main {
 .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .row h3 { margin: 0; }
 
-.board { background: #07080c; border: 1px solid var(--line); border-radius: 6px; flex: none; width: 320px; height: 640px; max-width: 100%; }
+.board-container {
+  position: relative;
+  flex: none;
+  width: 320px;
+  height: 640px;
+  max-width: 100%;
+}
+.board {
+  background: #07080c;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.board-hud {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: rgba(7, 8, 12, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 4px 7px;
+  font-family: 'SF Mono', 'Roboto Mono', 'Cascadia Code', 'Fira Code', Consolas, 'Courier New', monospace;
+  font-size: 10px;
+  line-height: 1.35;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  user-select: none;
+  backdrop-filter: blur(2px);
+  z-index: 4;
+}
+.board-hud-title {
+  color: #f1f3f7;
+  font-weight: 500;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.board-hud-action {
+  color: #38e458;
+  font-weight: 600;
+  text-shadow: 0 0 6px rgba(56, 228, 88, 0.45), 0 1px 2px rgba(0, 0, 0, 0.9);
+}
 .stats { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .stat { display: flex; justify-content: space-between; padding: 6px 10px; background: #0d1016; border-radius: 6px; font-size: 13px; }
 .stat span { color: var(--muted); }

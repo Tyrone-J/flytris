@@ -5,6 +5,30 @@ import { ACTION_INFO } from './actions'
 /** Una línea con lo que hace la mosca ahora mismo, y su preferencia por columna para la pieza actual. */
 export function FlySays({ decision }: { decision: DecisionResult | null }) {
   if (!decision) return <div className="fly-says">🪰 Fly is waiting…</div>
+  if (decision.thinking) {
+    return (
+      <div className="fly-says" style={{ borderColor: '#78c8ff' }}>
+        <span className="fly-says-main">
+          🪰 Fly is <b style={{ color: '#78c8ff' }}>thinking…</b>
+        </span>
+        <span className="fly-says-sub">
+          evaluating board connectome & column probabilities
+        </span>
+      </div>
+    )
+  }
+  if (decision.aiming) {
+    return (
+      <div className="fly-says" style={{ borderColor: '#ffd24d' }}>
+        <span className="fly-says-main">
+          🪰 Fly is <b style={{ color: '#ffd24d' }}>locking target…</b>
+        </span>
+        <span className="fly-says-sub">
+          aligned with column {decision.target ? decision.target.x + 1 : ''}, rotation {decision.target?.r ?? 0} · preparing drop
+        </span>
+      </div>
+    )
+  }
   const info = ACTION_INFO[decision.action]
   return (
     <div className="fly-says" style={{ borderColor: info.color }}>

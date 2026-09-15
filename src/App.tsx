@@ -23,11 +23,18 @@ export function App() {
   const [shaping, setShaping] = useState(true)
   const [hint, setHint] = useState(30)
   const [metric, setMetric] = useState<'pieces' | 'lines' | 'linesSolo'>('pieces')
+  const [pace, setPace] = useState(280)
+  const [thinkSteps, setThinkSteps] = useState(2)
   const [notice, setNotice] = useState('')
   const [cloud, setCloud] = useState<NeuronCloud | null>(null)
   const activity = useRef<Uint8Array | null>(null)
 
   const send = (m: WorkerIn) => worker.current?.postMessage(m)
+  const updateSpeed = (newPace: number, newThink: number) => {
+    setPace(newPace)
+    setThinkSteps(newThink)
+    send({ type: 'speed', paceMs: newPace, thinkSteps: newThink })
+  }
 
   useEffect(() => {
     const w = new Worker(new URL('./agent/agent.worker.ts', import.meta.url), { type: 'module' })
@@ -101,6 +108,30 @@ export function App() {
             🎓 Teacher
             <input type="range" min={0} max={100} value={hint} onChange={(e) => { const v = Number(e.target.value); setHint(v); send({ type: 'hint', rate: v / 100 }) }} />
             {hint}%
+          </label>
+          <label className="toggle" title="Movement pace and delay between decisions in Watch mode">
+            ⏱ Pace
+            <input
+              type="range"
+              min={100}
+              max={600}
+              step={20}
+              value={pace}
+              onChange={(e) => updateSpeed(Number(e.target.value), thinkSteps)}
+            />
+            {pace}ms
+          </label>
+          <label className="toggle" title="Deliberation time for the fly when a new piece appears">
+            🧠 Think
+            <select
+              value={thinkSteps}
+              onChange={(e) => updateSpeed(pace, Number(e.target.value))}
+            >
+              <option value={1}>Brief (1x)</option>
+              <option value={2}>Normal (2x)</option>
+              <option value={4}>Thoughtful (4x)</option>
+              <option value={6}>Deep (6x)</option>
+            </select>
           </label>
           <button disabled={!ready} onClick={() => send({ type: 'export' })}>💾 Save</button>
           {notice && <span className="notice">{notice}</span>}

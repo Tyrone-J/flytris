@@ -25,6 +25,10 @@ export interface AgentOptions {
   shaping: boolean
   /** Fracción de piezas en las que el maestro guía la pata de la mosca (0 = nunca, 1 = siempre). */
   hintRate: number
+  /** Pasos de deliberación/pensamiento al aparecer una nueva pieza antes de moverse. */
+  thinkingSteps?: number
+  /** Pasos de pausa de puntería al alinearse con la columna objetivo antes del hardDrop. */
+  dropSteps?: number
   sugarHz: number
   bitterHz: number
   pamHz: number
@@ -39,6 +43,8 @@ export const DEFAULT_AGENT: AgentOptions = {
   gravityMs: 1000,
   shaping: true,
   hintRate: 0.3,
+  thinkingSteps: 2,
+  dropSteps: 1,
   // El azúcar a 150 Hz (Shiu) incendia todo el cuerpo pedunculado; con menos, la sensación es más local.
   sugarHz: 50,
   bitterHz: 80,
@@ -67,6 +73,10 @@ export interface DecisionResult {
   columnProbs: number[]
   /** true si la mosca acaba de elegir la colocación en esta ventana. */
   thought: boolean
+  /** true si la mosca está procesando/pensando antes de actuar. */
+  thinking?: boolean
+  /** true si la mosca está alineada sobre la columna objetivo apuntando antes del drop. */
+  aiming?: boolean
   reward: number
   cleared: number
   gameOver: boolean
@@ -117,6 +127,8 @@ export class FlyAgent {
   private readonly valid = new Uint8Array(N_PLACEMENTS)
   private readonly groupIdx: Record<ActivityGroup, Int32Array>
   private plan: Placement | null = null
+  private thinkingLeft = 0
+  private dropLeft = 0
   private guided = false
   private lessonLeft = 0
   private steps = 0
@@ -224,12 +236,34 @@ export class FlyAgent {
     this.pamBaseline += 0.05 * (pamRate - this.pamBaseline)
     if (Math.abs(dopamine) > 0.05) net.applyDopamine(dopamine, opts.dopamineEta)
 
-    const thought = this.plan === null
-    if (thought) this.think()
-    const action: Action = this.steps++ > 15 ? 'hardDrop' : teacherAction(engine, this.plan!)
+    const isNewPiece = this.plan === null
+    if (isNewPiece) {
+      this.think()
+      this.thinkingLeft = opts.thinkingSteps ?? 0
+      this.dropLeft = opts.dropSteps ?? 0
+    }
+
+    let action: Action = 'none'
+    let thinking = false
+    let aiming = false
+
+    if (this.thinkingLeft > 0) {
+      this.thinkingLeft--
+      action = 'none'
+      thinking = true
+    } else {
+      const targetAction = teacherAction(engine, this.plan!)
+      if (targetAction === 'hardDrop' && this.dropLeft > 0) {
+        this.dropLeft--
+        action = 'none'
+        aiming = true
+      } else {
+        action = this.steps++ > 15 ? 'hardDrop' : targetAction
+      }
+    }
 
     this.events = { cleared: 0, locked: false, over: false }
-    engine.applyAction(action)
+    if (action !== 'none') engine.applyAction(action)
     engine.tick(opts.windowMs)
 
     let reward = 0
@@ -247,6 +281,8 @@ export class FlyAgent {
       if (!this.guided) this.linesSolo += this.events.cleared
       this.pendingReward = reward
       this.plan = null
+      this.thinkingLeft = 0
+      this.dropLeft = 0
     }
     this.episodeReward += reward
     this.decisions++
@@ -258,7 +294,9 @@ export class FlyAgent {
       target: this.plan ? { r: this.plan.r, x: this.plan.x } : null,
       confidence: this.confidence,
       columnProbs: this.columnProbs,
-      thought,
+      thought: isNewPiece,
+      thinking,
+      aiming,
       reward,
       cleared: this.events.cleared,
       gameOver: this.events.over,
@@ -278,6 +316,8 @@ export class FlyAgent {
     this.episode++
     this.linesSolo = 0
     this.plan = null
+    this.thinkingLeft = 0
+    this.dropLeft = 0
     this.lessonLeft = 0
     this.guided = false
     this.engine.reset()

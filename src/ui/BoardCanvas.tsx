@@ -16,6 +16,34 @@ function block(ctx: CanvasRenderingContext2D, r: number, c: number, color: strin
   ctx.fillRect(x + 1, y + 1, CELL - 2, 4)
 }
 
+function getLocomotorAction(frame: Frame | null): string {
+  if (!frame) return 'STANDBY'
+  if (frame.mode === 'pause') return 'PAUSE'
+  if (frame.decision?.gameOver) return 'TOP OUT'
+  if (frame.decision?.cleared) return 'REWARD'
+  if (frame.decision?.thinking) return 'THINKING'
+  if (frame.decision?.aiming) return 'LOCK TARGET'
+
+  const action = frame.decision?.action
+  switch (action) {
+    case 'left':
+      return 'WALK LEFT'
+    case 'right':
+      return 'WALK RIGHT'
+    case 'rotateCW':
+      return 'ROTATE CW'
+    case 'rotateCCW':
+      return 'ROTATE CCW'
+    case 'softDrop':
+      return 'SOFT DROP'
+    case 'hardDrop':
+      return 'HARD DROP'
+    case 'none':
+    default:
+      return 'WALK'
+  }
+}
+
 export function BoardCanvas({ frame }: { frame: Frame | null }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const flash = useRef(0)
@@ -60,5 +88,15 @@ export function BoardCanvas({ frame }: { frame: Frame | null }) {
     }
   }, [frame])
 
-  return <canvas ref={ref} className="board" width={BOARD_COLS * CELL} height={BOARD_ROWS * CELL} />
+  const actionState = getLocomotorAction(frame)
+
+  return (
+    <div className="board-container">
+      <canvas ref={ref} className="board" width={BOARD_COLS * CELL} height={BOARD_ROWS * CELL} />
+      <div className="board-hud">
+        <div className="board-hud-title">MALECNS v1.0 3D BIOLOGICAL CONNECTOME</div>
+        <div className="board-hud-action">LOCOMOTOR CPG STEPPING WAVE [{actionState}]</div>
+      </div>
+    </div>
+  )
 }

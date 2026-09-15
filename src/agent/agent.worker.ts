@@ -74,6 +74,10 @@ function decideOnce() {
   rateCount++
 }
 
+let watchPaceMs = 280
+let userThinkSteps = 2
+let userDropSteps = 1
+
 function loop() {
   timer = undefined
   if (!agent || mode === 'pause') return
@@ -81,7 +85,7 @@ function loop() {
     const t0 = performance.now()
     decideOnce()
     post({ type: 'frame', frame: makeFrame() })
-    const wait = agent.opts.windowMs - (performance.now() - t0)
+    const wait = watchPaceMs - (performance.now() - t0)
     timer = setTimeout(loop, Math.max(0, wait))
   } else {
     const t0 = performance.now()
@@ -94,7 +98,16 @@ function loop() {
 function setMode(m: Mode) {
   mode = m
   if (timer !== undefined) { clearTimeout(timer); timer = undefined }
-  if (agent) post({ type: 'frame', frame: makeFrame() })
+  if (agent) {
+    if (m === 'fast') {
+      agent.opts.thinkingSteps = 0
+      agent.opts.dropSteps = 0
+    } else {
+      agent.opts.thinkingSteps = userThinkSteps
+      agent.opts.dropSteps = userDropSteps
+    }
+    post({ type: 'frame', frame: makeFrame() })
+  }
   loop()
 }
 
@@ -108,7 +121,11 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         const io = JSON.parse(new TextDecoder().decode(ioBuf)) as ConnectomeIO
         const bin = await fetchWithProgress(`${base}connectome/brain.bin`, 'Connectome (synapses)')
         post({ type: 'progress', label: 'Building the neural network', loaded: 0, total: 0 })
-        agent = new FlyAgent(parseBrainBin(bin), io, msg.options)
+        agent = new FlyAgent(parseBrainBin(bin), io, {
+          thinkingSteps: userThinkSteps,
+          dropSteps: userDropSteps,
+          ...msg.options,
+        })
         const baseline = randomBaseline(30, agent.opts.windowMs, agent.opts.gravityMs)
         post({
           type: 'ready',
@@ -132,6 +149,15 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         break
       case 'hint':
         if (agent) agent.opts.hintRate = msg.rate
+        break
+      case 'speed':
+        watchPaceMs = msg.paceMs
+        userThinkSteps = msg.thinkSteps
+        if (msg.dropSteps !== undefined) userDropSteps = msg.dropSteps
+        if (agent && mode === 'watch') {
+          agent.opts.thinkingSteps = userThinkSteps
+          agent.opts.dropSteps = userDropSteps
+        }
         break
       case 'export':
         if (agent) post({ type: 'weights', weights: agent.exportWeights() })

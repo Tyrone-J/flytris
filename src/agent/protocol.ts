@@ -45,6 +45,7 @@ export type WorkerIn =
   | { type: 'mode'; mode: Mode }
   | { type: 'shaping'; on: boolean }
   | { type: 'hint'; rate: number }
+  | { type: 'speed'; paceMs: number; thinkSteps: number; dropSteps?: number }
   | { type: 'export' }
   | { type: 'import'; weights: SavedWeights }
 
