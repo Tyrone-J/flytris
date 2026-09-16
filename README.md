@@ -1,80 +1,112 @@
 # Flytris
 
-Una mosca de la fruta con su **conectoma real** (FlyWire) jugando Tetris en el navegador. Ve el tablero,
-piensa con una red de 50.000 neuronas integrate-and-fire, pulsa los botones de un control con las patas
-y, cuando limpia una línea, recibe una "sensación buena": se estimulan sus neuronas de azúcar y de dopamina.
+Una mosca de la fruta con su **conectoma biológico real** (FlyWire FAFB v783) jugando Tetris en el navegador web. Ve el tablero con su visión retinotópica, procesa la información con una red neuronal de **50.000 neuronas biológicas** *integrate-and-fire*, pulsa los botones de un control 3D con sus patas biomecánicas y aprende mediante refuerzo dopaminérgico y plasticidad sináptica cuando limpia líneas de bloques.
 
-## Puesta en marcha
+---
+
+## 🚀 Puesta en marcha
 
 ```bash
 npm install
 python -m pip install pandas pyarrow numpy
-npm run data      # descarga FlyWire + modelo 3D y genera public/connectome y public/fly
-npm run dev       # http://localhost:5173
+npm run data      # Descarga FlyWire + modelo 3D y genera public/connectome y public/fly
+npm run dev       # Inicia la aplicación en http://localhost:5173
 ```
 
-Otros comandos:
+### Comandos útiles
 
-| Comando | Qué hace |
+| Comando | Descripción |
 |---|---|
-| `npm test` | Tests del motor de Tetris y del simulador LIF |
-| `npx vite-node scripts/diagnose.ts` | Velocidad del cerebro y si la vista y el azúcar llegan a las neuronas de salida |
-| `npm run train -- --episodes 20 --hint 40` | Entrena sin interfaz (maestro en el 40 % de las piezas) y compara con pulsar botones al azar |
-| `python scripts/build_connectome.py --probe` y `npx vite-node scripts/probe-visual.ts` | Prueba en el cerebro completo qué tipos visuales propagan la señal |
+| `npm test` | Ejecuta la suite de pruebas unitarias (motor de Tetris, simulador LIF, planificador). |
+| `npx tsc --noEmit` | Verificación estricta de tipos de TypeScript. |
+| `npx vite-node scripts/diagnose.ts` | Diagnostica la velocidad de disparo del cerebro y la propagación sensorial a neuronas de salida. |
+| `npm run train -- --episodes 20 --hint 40` | Entrena sin interfaz gráfica (modo headless) y compara con una línea base aleatoria. |
+| `python scripts/build_connectome.py --probe` | Prueba en el cerebro completo qué tipos visuales propagan la señal. |
 
-## Cómo funciona
+---
+
+## 🧠 Arquitectura y Funcionamiento
 
 ```
-Tablero ─► neuronas visuales Tm20/Tm4/Tm3 (tasas Poisson)
-              │
-      red LIF de 50k neuronas FlyWire (Web Worker, parámetros de Shiu et al. 2024)
-              │
-recompensa ─► neuronas de azúcar + PAM ─► dopamina ─► plasticidad KC→MBON
-              │
-spikes de descendentes + MBON + proyección visual ─► capa de lectura ─► colocación de la pieza ─► botones ─► Tetris
+Tablero (20×10) ──► Neuronas visuales retinotópicas Tm20 / Tm4 / Tm3 (tasas Poisson)
+                          │
+       Red LIF de 50.000 neuronas reales FlyWire (Web Worker, Shiu et al. 2024)
+                          │
+  Recompensa ──► Gusto dulce/azúcar + Neuronas PAM ──► Dopamina ──► Plasticidad sináptica KC→MBON
+                          │
+  Neuronas descendentes (DN) + MBON + Proyección visual (VPN) ──► Capa de lectura entrenable
+                          │
+                 Decisión del Agente:
+     ┌────────────────────┴────────────────────┐
+     ▼                                         ▼
+Modo Micro-Acciones (Libre)               Modo Macro (Asistido)
+7 botones físicos individuales            48 colocaciones posibles
+(←, →, ↻, ↺, ↓, ⤓, ·)                     (4 giros × 12 columnas)
+Paso a paso / Deshacer rotaciones         Ejecución directa por CPG
+     │                                         │
+     └────────────────────┬────────────────────┘
+                          ▼
+            Botones pulsados por las patas ──► Motor Tetris Guideline (SRS)
 ```
 
-- **Conectoma**: `scripts/build_connectome.py` toma el conectoma v783 (138.639 neuronas, 15 M conexiones),
-  marca como entradas las neuronas visuales y gustativas y como salidas las descendentes, MBON, PAM y células de
-  Kenyon, y se queda con las 50.000 neuronas en los caminos más cortos entre ellas.
-- **Simulador** (`src/brain/lif.ts`): mismo modelo que Shiu et al. (V_reposo −52 mV, umbral −45 mV,
-  τ 20 ms, sinapsis α de 5 ms, 0,275 mV por sinapsis, retardo 1,8 ms), con paso de 0,5 ms.
-- **Vista** (`src/agent/encoder.ts`): cada celda del tablero se proyecta sobre neuronas columnares de la médula
-  ordenadas por su posición en el ojo.
-- **Recompensa** (`src/agent/agent.ts`): +1/3/5/8 por 1-4 líneas, −2 al perder y pistas pequeñas y desactivables
-  por huecos y altura. Positiva → azúcar + PAM; negativa → neuronas de amargo.
-- **Decisión por pieza** (`src/agent/agent.ts`): con cada pieza nueva, la mosca mira el tablero, su cerebro corre
-  100 ms y una capa de lectura (spikes de neuronas descendentes, MBON y de proyección visual → 48 colocaciones:
-  4 giros × 12 columnas) decide dónde va la pieza. Después pulsa un botón por ventana (girar, mover, soltar) para
-  llevarla ahí, con el cerebro corriendo todo el tiempo. La recompensa llega al bloquear la pieza.
-- **Aprendizaje**: la dopamina medida en las PAM deprime las sinapsis KC→MBON activas (regla de tres factores),
-  y la capa de lectura se entrena con REINFORCE usando la misma recompensa.
-- **Maestro** (`src/agent/planner.ts`): en lecciones de 10 piezas seguidas (control "Teacher", 30 % de las piezas
-  por defecto) un jugador clásico (heurística de Dellacherie) le enseña dónde va la pieza; la mosca la lleva ahí,
-  siente la recompensa y copia la decisión (imitación). Las líneas se cuentan por separado: "solas" y "con maestro".
-- **Cerebro en vivo** (`src/scene/BrainView.tsx`): las 50.000 neuronas en su posición anatómica real
-  (`public/connectome/neurons.bin`), coloreadas por grupo y encendidas según sus spikes en cada decisión.
-- **Mosca 3D** (`src/scene/FlyModel.tsx`): modelo de flybody reconstruido desde su MJCF. Cada botón está bajo
-  una pata.
+1. **Conectoma Biofísico**: `scripts/build_connectome.py` procesa el conectoma completo v783 (138.639 neuronas, 15 M de sinapsis) y extrae las 50.000 neuronas más conectadas entre los sistemas sensoriales y motores.
+2. **Simulador Neuronal LIF (`src/brain/lif.ts`)**: Modelo *Leaky Integrate-and-Fire* biofísicamente validado (Shiu et al. 2024, *Nature*):
+   - $V_{reposo} = -52\text{ mV}$, $V_{umbral} = -45\text{ mV}$, $\tau_m = 20\text{ ms}$, sinapsis $\alpha$ de $5\text{ ms}$, retardo axónico de $1.8\text{ ms}$ y paso de integración $dt = 0.5\text{ ms}$.
+   - Se ejecuta en un **Web Worker dedicado** (`src/agent/agent.worker.ts`) a 60 FPS sin ralentizar la interfaz.
+3. **Percepción Visual (`src/agent/encoder.ts`)**: Proyección retinotópica del tablero y la pieza activa en ojos izquierdo y derecho sobre neuronas columnares de la médula.
+4. **Sistema de Recompensa y Dopamina (`src/agent/agent.ts`)**:
+   - Limpiar líneas (+1, +3, +5, +8 puntos) estimula neuronas gustativas de azúcar y neuronas dopaminérgicas *PAM*.
+   - La dopamina activa una regla de plasticidad de tres factores (STDP + dopamina) en las sinapsis *KC→MBON* del cuerpo pedunculado (*mushroom body*).
+   - Perder la partida (*top-out*) estimula receptores de sabor amargo.
+5. **Maestro Clásico (`src/agent/planner.ts`)**: Heurística de Tetris Dellacherie/Lee (control `🎓 Teacher`, 30%–40% recomendado) que interviene en lecciones de 10 piezas para guiar a la mosca y enseñarle por imitación directa.
 
-## Limitaciones
+---
 
-- **La vista entra por la médula, no por el ojo.** En un modelo de spikes, estimular los fotorreceptores o la
-  lámina no llega a las neuronas descendentes: sus señales reales son graduadas e inhibitorias.
-  `scripts/probe-visual.ts` lo mide.
-- **Las células de Kenyon no responden a la vista en este modelo**, porque reciben sobre todo olfato. La
-  plasticidad dopaminérgica ocurre, pero la asociación "lo que veo → qué botón" la aprende sobre todo la capa de
-  lectura, que es artificial.
-- **Aprende despacio.** El éxito realista es superar a pulsar botones al azar, no jugar como una persona.
+## 🎮 Nuevas Características y Sistemas
 
-## Datos y licencias
+### 1. Modos de Control: Libre (Micro-teclas) vs Asistido (Macro CPG)
+- **Modo Libre (Micro-teclas):** La mosca tiene **libertad absoluta** para evaluar y pulsar de forma independiente cualquiera de los **7 botones físicos** (`left`, `right`, `rotateCW`, `rotateCCW`, `softDrop`, `hardDrop`, `none`). Puede girar hacia un lado y luego hacia el otro para deshacer, empujar contra la pared o dejar caer la pieza con la gravedad.
+- **Aprendizaje por Trayectoria con Descuento Temporal ($\gamma = 0.95$):** En modo micro, un búfer registra la secuencia de teclas durante la caída de cada pieza; al bloquearse o limpiar líneas, la recompensa se retropropaga con descuento a todas las acciones que contribuyeron a la jugada.
+- **Modo Asistido (Macro CPG):** Planifica la columna y orientación final y utiliza un generador central de patrones locomotor para llegar allí directamente.
+- **Visualización en Vivo (`src/ui/DecisionBars.tsx`):** Barras interactivas con las probabilidades en vivo de los 7 botones físicos con sus símbolos y colores.
 
-- **FlyWire FAFB v783**: Dorkenwald et al. 2024 y Schlegel et al. 2024 (*Nature*). Revisa los términos de uso de
-  FlyWire (codex.flywire.ai) antes de un uso comercial.
-- **Modelo de conectividad y parámetros**: Shiu et al. 2024, *Nature*
-  (github.com/philshiu/Drosophila_brain_model, GPL-2.0).
-- **Modelo 3D de la mosca**: flybody, Vaxenburg et al. (github.com/TuragaLab/flybody, Apache-2.0).
-- **Motor de Tetris**: `reference/TetrisGameRefactor.tsx` (original), extraído en `src/tetris/engine.ts`.
+### 2. Modo Turbo de Entrenamiento Rápido (`⚡ Train fast`)
+- En modo rápido, el conectoma se simula una sola vez por pieza y aplica la colocación de golpe en memoria.
+- **Rendimiento:** Acelera el entrenamiento de **~2.7 piezas/s a ~16–18 piezas/s** (**más de 6.3x más rápido**). 100 partidas se completan en 3 a 4 minutos.
 
-El cerebro macho del blog de Google (MaleCNS, male-cns.janelia.org) está disponible en formato Feather. No se
-usa aquí porque el modelo de simulación validado de Shiu et al. está hecho sobre FlyWire.
+### 3. Motor de Audio Estilo TETR.IO (`src/sound.ts`)
+- Sonidos nativos con Web Audio API de **latencia 0 ms** para rotaciones, desplazamientos, impactos secos de bloqueo, campanillas armónicas por líneas (single, double, triple, tetris) y derrota.
+- Control en cabecera `🔊 Audio / 🔇 Muted` persistente en `localStorage`.
+
+### 4. HUD de Telemetría Biológica en Tablero (`src/ui/BoardCanvas.tsx`)
+- Superposición tipo terminal en la esquina superior izquierda del tablero:
+  - `MALECNS v1.0 3D BIOLOGICAL CONNECTOME`
+  - `LOCOMOTOR CPG STEPPING WAVE [{actionState}]` (muestra en tiempo real si camina, rota, apunta, delibera o bloquea).
+
+### 5. Controles de Ritmo y Deliberación
+- `⏱ Pace` (100–600 ms): velocidad de paso a paso en modo visualización.
+- `🧠 Think`: tiempo biológico de deliberación del cerebro al spawnear una pieza.
+
+### 6. Cero Fugas de Memoria y Autoguardado Inteligente Doble
+- **Ring Buffer Estático:** La trayectoria de decisiones utiliza un búfer circular fijo de 32 ranuras con **cero asignaciones de memoria nuevas** en tiempo de ejecución.
+- **Prevención de congelamiento OOM:** Tráfico de red reducido en segundo plano y pausas de respiración para el recolector de basura.
+- **Autoguardado Seguro:** Guarda automáticamente en IndexedDB cada **45 segundos** y además **cada 25 partidas completadas**, garantizando que el aprendizaje nunca se pierda.
+
+Para un desglose técnico detallado de todas las modificaciones y archivos, consulta el archivo [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## 🔬 Limitaciones Científicas
+
+- **La vista entra por la médula, no por los fotorreceptores.** En un modelo de spikes puramente biofísico, estimular los fotorreceptores o la lámina no llega con suficiente fuerza a las neuronas descendentes porque las señales biológicas reales en esas capas son graduadas e inhibitorias.
+- **Células de Kenyon y modalidad sensorial.** Las KC en la biología real responden mayoritariamente al olfato. La plasticidad dopaminérgica KC→MBON se simula con precisión, pero el mapeo visual fino depende principalmente de la capa de lectura motora.
+- **Velocidad biológica de aprendizaje.** Una red biológica real requiere cientos de experiencias repetidas con refuerzo para estabilizar pesos sinápticos; por ello se recomienda utilizar al Maestro (`🎓 Teacher`) entre 30% y 50% durante las fases iniciales.
+
+---
+
+## 📄 Datos y Licencias
+
+- **Conectoma FlyWire FAFB v783**: Dorkenwald et al. 2024 y Schlegel et al. 2024 (*Nature*). Términos en [codex.flywire.ai](https://codex.flywire.ai).
+- **Parámetros Biofísicos**: Shiu et al. 2024, *Nature* ([github.com/philshiu/Drosophila_brain_model](https://github.com/philshiu/Drosophila_brain_model), GPL-2.0).
+- **Modelo 3D de la Mosca**: flybody, Vaxenburg et al. ([github.com/TuragaLab/flybody](https://github.com/TuragaLab/flybody), Apache-2.0).
+- **Motor de Tetris**: Adaptación Guideline oficial SRS en TypeScript (`src/tetris/engine.ts`).

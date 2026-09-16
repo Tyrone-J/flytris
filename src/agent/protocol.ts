@@ -3,6 +3,7 @@
 import type { AgentOptions, DecisionResult, EpisodeStats } from './agent'
 
 export type Mode = 'pause' | 'watch' | 'fast'
+export type ControlMode = 'micro' | 'macro'
 
 export interface SavedWeights {
   plastic: Float32Array
@@ -15,6 +16,7 @@ export interface SavedWeights {
 
 export interface Frame {
   mode: Mode
+  controlMode?: ControlMode
   board: number[]
   pieceCells: [number, number][]
   ghostCells: [number, number][]
@@ -43,11 +45,13 @@ export interface BrainInfo {
 export type WorkerIn =
   | { type: 'init'; options?: Partial<AgentOptions> }
   | { type: 'mode'; mode: Mode }
+  | { type: 'controlMode'; mode: ControlMode }
   | { type: 'shaping'; on: boolean }
   | { type: 'hint'; rate: number }
   | { type: 'speed'; paceMs: number; thinkSteps: number; dropSteps?: number }
   | { type: 'export' }
   | { type: 'import'; weights: SavedWeights }
+  | { type: 'reset' }
 
 export type WorkerOut =
   | { type: 'progress'; label: string; loaded: number; total: number }

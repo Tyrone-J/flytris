@@ -61,5 +61,10 @@ describe('LifNetwork', () => {
     const after = net.getPlasticWeights()
     expect(after[0]).toBeLessThan(before[0])
     expect(after[1]).toBeCloseTo(before[1])
+
+    net.resetPlasticWeights()
+    const reset = net.getPlasticWeights()
+    expect(reset[0]).toBeCloseTo(before[0])
+    expect(reset[1]).toBeCloseTo(before[1])
   })
 })

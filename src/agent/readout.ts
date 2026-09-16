@@ -11,6 +11,14 @@ export interface ReadoutParams {
 
 export const DEFAULT_READOUT: ReadoutParams = { lr: 0.05, temperature: 1, baselineRate: 0.02, imitationLr: 0.1 }
 
+export interface TrajectoryStep {
+  x: Float32Array
+  action: number
+  probs: Float32Array
+}
+
+const MAX_TRAJECTORY = 32
+
 export class Readout {
   readonly nIn: number
   readonly nOut: number
@@ -24,6 +32,13 @@ export class Readout {
   private lastAction = -1
   private rng: () => number
 
+  // Ring buffer preasignado: 0 asignaciones de memoria en tiempo de ejecución
+  private readonly trajX: Float32Array[]
+  private readonly trajProbs: Float32Array[]
+  private readonly trajActions: Int32Array
+  private trajLen = 0
+  private trajHead = 0
+
   constructor(nIn: number, nOut: number, params: Partial<ReadoutParams> = {}, rng: () => number = Math.random) {
     this.nIn = nIn
     this.nOut = nOut
@@ -33,6 +48,9 @@ export class Readout {
     for (let k = 0; k < this.W.length; k++) this.W[k] = (rng() - 0.5) * 0.01
     this.b = new Float32Array(nOut)
     this.probs = new Float32Array(nOut)
+    this.trajX = Array.from({ length: MAX_TRAJECTORY }, () => new Float32Array(nIn))
+    this.trajProbs = Array.from({ length: MAX_TRAJECTORY }, () => new Float32Array(nOut))
+    this.trajActions = new Int32Array(MAX_TRAJECTORY)
   }
 
   /**
@@ -64,32 +82,78 @@ export class Readout {
     }
     if (forced !== undefined && valid[forced]) action = forced
     this.lastAction = action
+
+    // Almacenamiento en ring buffer sin crear objetos nuevos en el heap
+    const slot = (this.trajHead + this.trajLen) % MAX_TRAJECTORY
+    this.trajX[slot].set(x)
+    this.trajProbs[slot].set(probs)
+    this.trajActions[slot] = action
+    if (this.trajLen < MAX_TRAJECTORY) {
+      this.trajLen++
+    } else {
+      this.trajHead = (this.trajHead + 1) % MAX_TRAJECTORY
+    }
+
     return action
   }
 
-  /** ∇ log π(a|x) escalado por `step`, sobre la última decisión. */
-  private push(step: number, target: number) {
-    const x = this.lastX
+  /** ∇ log π(a|x) escalado por `step`, sobre una decisión específica. */
+  private push(step: number, target: number, x: Float32Array, probs: Float32Array) {
     if (!x || target < 0) return
-    const { nIn, nOut, W, b, probs } = this
+    const { nIn, nOut, W, b } = this
     for (let o = 0; o < nOut; o++) {
       if (probs[o] === 0 && o !== target) continue
       const g = step * ((o === target ? 1 : 0) - probs[o])
-      b[o] += g
+      b[o] = Math.max(-5, Math.min(5, b[o] + g))
       const row = o * nIn
-      for (let j = 0; j < nIn; j++) W[row + j] += g * x[j]
+      for (let j = 0; j < nIn; j++) {
+        // Regla de actualización con leve decaimiento L2 (0.9999) para evitar saturación de pesos a largo plazo
+        W[row + j] = (W[row + j] + g * x[j]) * 0.9999
+      }
     }
   }
 
-  /** Recompensa recibida por la última decisión (REINFORCE con baseline). */
-  learn(reward: number) {
+  /** Recompensa recibida (REINFORCE con descuento gamma sobre la trayectoria de decisiones). */
+  learn(reward: number, gamma: number = 0.95) {
     const adv = reward - this.baseline
-    this.baseline += this.p.baselineRate * (reward - this.baseline)
-    if (adv !== 0) this.push(this.p.lr * adv, this.lastAction)
+    // Acotar el baseline [-2.0, 2.0] evita que derrotas consecutivas inviertan el signo relativo del refuerzo
+    this.baseline = Math.max(-2.0, Math.min(2.0, this.baseline + this.p.baselineRate * (reward - this.baseline)))
+    if (adv !== 0) {
+      if (this.trajLen > 0) {
+        let g = adv
+        for (let k = this.trajLen - 1; k >= 0; k--) {
+          const slot = (this.trajHead + k) % MAX_TRAJECTORY
+          this.push(this.p.lr * g, this.trajActions[slot], this.trajX[slot], this.trajProbs[slot])
+          g *= gamma
+        }
+      } else if (this.lastX) {
+        this.push(this.p.lr * adv, this.lastAction, this.lastX, this.probs)
+      }
+    }
+    this.trajLen = 0
+    this.trajHead = 0
+  }
+
+  /** Limpia la trayectoria acumulada sin actualizar pesos (por ejemplo, en reinicio). */
+  clearTrajectory() {
+    this.trajLen = 0
+    this.trajHead = 0
+  }
+
+  /** Reinicia los pesos y el baseline a valores vírgenes aleatorios. */
+  reset() {
+    for (let k = 0; k < this.W.length; k++) this.W[k] = (this.rng() - 0.5) * 0.01
+    this.b.fill(0)
+    this.baseline = 0
+    this.lastX = null
+    this.lastAction = -1
+    this.clearTrajectory()
   }
 
   /** Lección del maestro: acerca la política a `target` sin esperar recompensa. */
   imitate(target: number) {
-    this.push(this.p.imitationLr, target)
+    if (this.lastX) {
+      this.push(this.p.imitationLr, target, this.lastX, this.probs)
+    }
   }
 }

@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import type { BrainInfo, Frame, Mode, WorkerIn, WorkerOut } from './agent/protocol'
+import type { BrainInfo, ControlMode, Frame, Mode, WorkerIn, WorkerOut } from './agent/protocol'
 import { FlyScene } from './scene/FlyScene'
 import { BoardCanvas } from './ui/BoardCanvas'
 import { BrainPanel } from './ui/BrainPanel'
 import { ColumnBars, FlySays } from './ui/DecisionBars'
 import { LearningChart } from './ui/LearningChart'
-import { loadWeights, saveWeights } from './storage'
+import { clearWeights, loadWeights, saveWeights } from './storage'
 import { BrainLegend, BrainView, loadNeurons, type NeuronCloud } from './scene/BrainView'
+import { sound } from './sound'
 
 type Status =
   | { phase: 'loading'; label: string; loaded: number; total: number }
   | { phase: 'ready' }
   | { phase: 'error'; message: string }
 
-const AUTOSAVE_MS = 120_000
+const AUTOSAVE_MS = 45_000
 
 export function App() {
+  const [controlMode, setControlMode] = useState<ControlMode>('micro')
   const worker = useRef<Worker | null>(null)
+  const lastSavedEpisode = useRef(0)
   const [status, setStatus] = useState<Status>({ phase: 'loading', label: 'Starting', loaded: 0, total: 0 })
   const [info, setInfo] = useState<BrainInfo | null>(null)
   const [frame, setFrame] = useState<Frame | null>(null)
@@ -25,6 +28,7 @@ export function App() {
   const [metric, setMetric] = useState<'pieces' | 'lines' | 'linesSolo'>('pieces')
   const [pace, setPace] = useState(280)
   const [thinkSteps, setThinkSteps] = useState(2)
+  const [soundOn, setSoundOn] = useState(sound.isEnabled())
   const [notice, setNotice] = useState('')
   const [cloud, setCloud] = useState<NeuronCloud | null>(null)
   const activity = useRef<Uint8Array | null>(null)
@@ -35,8 +39,12 @@ export function App() {
     setThinkSteps(newThink)
     send({ type: 'speed', paceMs: newPace, thinkSteps: newThink })
   }
+  const toggleSound = () => {
+    setSoundOn(sound.toggle())
+  }
 
   useEffect(() => {
+    sound.loadSounds().catch(() => {})
     const w = new Worker(new URL('./agent/agent.worker.ts', import.meta.url), { type: 'module' })
     worker.current = w
     w.onmessage = async (ev: MessageEvent<WorkerOut>) => {
@@ -60,8 +68,32 @@ export function App() {
           break
         }
         case 'frame':
-          activity.current = m.frame.activity
+          if (m.frame.activity.length > 0) {
+            activity.current = m.frame.activity
+          }
           setFrame(m.frame)
+          if (m.frame.controlMode && m.frame.controlMode !== controlMode) {
+            setControlMode(m.frame.controlMode)
+          }
+          // Autoguardado frecuente cada 25 episodios para que nunca se pierda progreso
+          if (m.frame.episode > 0 && m.frame.episode - lastSavedEpisode.current >= 25) {
+            lastSavedEpisode.current = m.frame.episode
+            w.postMessage({ type: 'export' } satisfies WorkerIn)
+          }
+          if (m.frame.mode === 'watch' && m.frame.decision) {
+            const dec = m.frame.decision
+            if (dec.gameOver) {
+              sound.playTopOut()
+            } else if (dec.cleared > 0) {
+              sound.playClear(dec.cleared)
+            } else if (dec.locked || dec.action === 'hardDrop') {
+              sound.playLock()
+            } else if (dec.action === 'rotateCW' || dec.action === 'rotateCCW') {
+              sound.playRotate()
+            } else if (dec.action === 'left' || dec.action === 'right') {
+              sound.playMove()
+            }
+          }
           break
         case 'weights':
           await saveWeights(m.weights)
@@ -98,8 +130,29 @@ export function App() {
         </div>
         <div className="controls">
           <button className={mode === 'watch' ? 'on' : ''} disabled={!ready} onClick={() => setMode('watch')}>▶ Watch</button>
-          <button className={mode === 'fast' ? 'on' : ''} disabled={!ready} onClick={() => setMode('fast')}>⏩ Train fast</button>
+          <button
+            className={mode === 'fast' ? 'on' : ''}
+            disabled={!ready}
+            onClick={() => setMode('fast')}
+            title="Entrenamiento acelerado Turbo: evalúa el conectoma 1 vez por pieza y entrena a ~18 piezas/s"
+          >
+            ⚡ Train fast (Turbo)
+          </button>
           <button className={mode === 'pause' ? 'on' : ''} disabled={!ready} onClick={() => setMode('pause')}>⏸ Pause</button>
+          <label className="toggle" title="Modo de control de la mosca: Libre tecla a tecla (micro-acciones) o Asistido (macro-colocaciones CPG)">
+            🎮 Control
+            <select
+              value={controlMode}
+              onChange={(e) => {
+                const cm = e.target.value as ControlMode
+                setControlMode(cm)
+                send({ type: 'controlMode', mode: cm })
+              }}
+            >
+              <option value="micro">Libre (Micro-teclas)</option>
+              <option value="macro">Asistido (Macro CPG)</option>
+            </select>
+          </label>
           <label className="toggle">
             <input type="checkbox" checked={shaping} onChange={(e) => { setShaping(e.target.checked); send({ type: 'shaping', on: e.target.checked }) }} />
             Hints (holes/height)
@@ -133,7 +186,29 @@ export function App() {
               <option value={6}>Deep (6x)</option>
             </select>
           </label>
+          <button
+            className={soundOn ? 'on' : ''}
+            onClick={toggleSound}
+            title="Efectos de sonido estilo TETR.IO / Tetris (girar, mover, bloquear, limpiar línea)"
+          >
+            {soundOn ? '🔊 Audio' : '🔇 Muted'}
+          </button>
           <button disabled={!ready} onClick={() => send({ type: 'export' })}>💾 Save</button>
+          <button
+            className="danger-btn"
+            disabled={!ready}
+            onClick={async () => {
+              if (window.confirm('¿Reiniciar el aprendizaje de la mosca desde cero? Se borrarán los pesos guardados y el historial para comenzar un entrenamiento limpio.')) {
+                await clearWeights().catch(() => {})
+                lastSavedEpisode.current = 0
+                send({ type: 'reset' })
+                setNotice('Cerebro reiniciado a estado virgen')
+              }
+            }}
+            title="Reiniciar cerebro a 0 (borra pesos acumulados e historial de IndexedDB)"
+          >
+            🔄 Reset
+          </button>
           {notice && <span className="notice">{notice}</span>}
         </div>
       </header>
@@ -152,7 +227,7 @@ export function App() {
         <section className="scene panel">
           <FlyScene action={d?.action ?? null} pressSeq={frame?.totalDecisions ?? 0} cleared={d?.cleared ?? 0} />
           <div className="scene-caption">
-            {mode === 'fast' ? `Training · ${frame?.decisionsPerSecond.toFixed(0) ?? 0} decisions/s` : 'Drag to rotate the camera'}
+            {mode === 'fast' ? `⚡ Turbo Training · ${frame?.decisionsPerSecond.toFixed(0) ?? 0} pieces/s` : 'Drag to rotate the camera'}
           </div>
         </section>
 

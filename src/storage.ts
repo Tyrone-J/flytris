@@ -36,3 +36,14 @@ export async function loadWeights(): Promise<SavedWeights | undefined> {
   db.close()
   return w
 }
+
+export async function clearWeights(): Promise<void> {
+  const db = await open()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    tx.objectStore(STORE).delete(KEY)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+  db.close()
+}

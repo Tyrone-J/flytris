@@ -30,6 +30,7 @@ button, select {
   padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer;
 }
 button:hover:not(:disabled) { border-color: var(--accent); }
+button.danger-btn:hover:not(:disabled) { border-color: var(--bad); color: var(--bad); }
 button:disabled { opacity: 0.4; cursor: default; }
 button.on { background: #1d3448; border-color: var(--accent); }
 .toggle { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }

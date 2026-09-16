@@ -1,4 +1,4 @@
-import { BOARD_COLS } from '../tetris/engine'
+import { ACTIONS, BOARD_COLS } from '../tetris/engine'
 import type { DecisionResult } from '../agent/agent'
 import { ACTION_INFO } from './actions'
 
@@ -37,13 +37,55 @@ export function FlySays({ decision }: { decision: DecisionResult | null }) {
       </span>
       <span className="fly-says-sub">
         {decision.guided ? '🎓 teacher lesson · ' : ''}
-        {decision.target ? `target column ${decision.target.x + 1}, rotation ${decision.target.r} · ${(decision.confidence * 100).toFixed(0)}% sure` : 'piece locked'}
+        {decision.actionProbs
+          ? `libertad tecla a tecla · ${(decision.confidence * 100).toFixed(0)}% prob`
+          : decision.target
+          ? `target col ${decision.target.x + 1}, rot ${decision.target.r} · ${(decision.confidence * 100).toFixed(0)}% sure`
+          : 'piece locked'}
       </span>
     </div>
   )
 }
 
+const ACTION_SHORT_LABELS: Record<string, string> = {
+  left: '←',
+  right: '→',
+  rotateCW: '↻',
+  rotateCCW: '↺',
+  softDrop: '↓',
+  hardDrop: '⤓',
+  none: '·',
+}
+
 export function ColumnBars({ decision }: { decision: DecisionResult | null }) {
+  if (decision?.actionProbs) {
+    const probs = decision.actionProbs
+    const max = Math.max(...probs, 1e-6)
+    return (
+      <div className="colbars" title="Preferencia de la mosca por cada botón físico (micro-acciones libres)">
+        {ACTIONS.map((a, i) => {
+          const info = ACTION_INFO[a]
+          const p = probs[i] ?? 0
+          return (
+            <span key={a} className="colbar" title={`${info.label}: ${(p * 100).toFixed(1)}%`}>
+              <span
+                className="colbar-fill"
+                style={{
+                  height: `${(100 * p) / max}%`,
+                  backgroundColor: info.color,
+                  opacity: 0.4 + 0.6 * (p / max),
+                }}
+              />
+              <span className="colbar-label" style={{ color: info.color, fontSize: '10px' }}>
+                {ACTION_SHORT_LABELS[a] ?? a}
+              </span>
+            </span>
+          )
+        })}
+      </div>
+    )
+  }
+
   const probs = decision?.columnProbs ?? Array(BOARD_COLS).fill(1 / BOARD_COLS)
   const max = Math.max(...probs, 1e-6)
   return (

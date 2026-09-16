@@ -239,6 +239,12 @@ export class LifNetwork {
     for (let j = 0; j < ws.length; j++) this.w[this.plasticEdges[j]] = ws[j]
   }
 
+  resetPlasticWeights() {
+    for (let j = 0; j < this.plasticEdges.length; j++) {
+      this.w[this.plasticEdges[j]] = this.w0[j]
+    }
+  }
+
   countGroup(idx: ArrayLike<number>): number {
     let s = 0
     for (let j = 0; j < idx.length; j++) s += this.counts[idx[j]]

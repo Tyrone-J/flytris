@@ -10,11 +10,11 @@
 //   4. al bloquear la pieza llega la recompensa: azúcar + PAM si es buena, amargo si es mala;
 //      la dopamina medida en las PAM modifica las sinapsis KC→MBON y la recompensa entrena la lectura
 
-import { BOARD_COLS, BOARD_ROWS, TetrisEngine, mulberry32, type Action } from '../tetris/engine'
+import { ACTIONS, BOARD_COLS, BOARD_ROWS, TetrisEngine, mulberry32, type Action } from '../tetris/engine'
 import { LifNetwork, type BrainData, type LifParams } from '../brain/lif'
 import { VisualEncoder } from './encoder'
 import type { ConnectomeIO } from './io'
-import type { SavedWeights } from './protocol'
+import type { ControlMode, SavedWeights } from './protocol'
 import { Readout, type ReadoutParams } from './readout'
 import { N_PLACEMENTS, bestPlacement, listPlacements, placementIndex, teacherAction, type Placement } from './planner'
 
@@ -36,6 +36,8 @@ export interface AgentOptions {
   seed: number
   lif?: Partial<LifParams>
   readout?: Partial<ReadoutParams>
+  instantPlacement?: boolean
+  controlMode?: ControlMode
 }
 
 export const DEFAULT_AGENT: AgentOptions = {
@@ -45,6 +47,8 @@ export const DEFAULT_AGENT: AgentOptions = {
   hintRate: 0.3,
   thinkingSteps: 2,
   dropSteps: 1,
+  instantPlacement: false,
+  controlMode: 'micro',
   // El azúcar a 150 Hz (Shiu) incendia todo el cuerpo pedunculado; con menos, la sensación es más local.
   sugarHz: 50,
   bitterHz: 80,
@@ -71,12 +75,16 @@ export interface DecisionResult {
   confidence: number
   /** Preferencia por columna (suma de probabilidades sobre rotaciones), 10 valores. */
   columnProbs: number[]
+  /** Preferencia por cada uno de los 7 botones físicos (en modo micro). */
+  actionProbs?: number[]
   /** true si la mosca acaba de elegir la colocación en esta ventana. */
   thought: boolean
   /** true si la mosca está procesando/pensando antes de actuar. */
   thinking?: boolean
   /** true si la mosca está alineada sobre la columna objetivo apuntando antes del drop. */
   aiming?: boolean
+  /** true si la pieza se bloqueó en el tablero en esta ventana. */
+  locked?: boolean
   reward: number
   cleared: number
   gameOver: boolean
@@ -114,9 +122,14 @@ export class FlyAgent {
   readonly io: ConnectomeIO
   readonly net: LifNetwork
   readonly engine: TetrisEngine
-  readonly readout: Readout
+  readonly microReadout: Readout
+  readonly macroReadout: Readout
   readonly opts: AgentOptions
   readonly history: EpisodeStats[] = []
+
+  get readout(): Readout {
+    return this.opts.controlMode === 'macro' ? this.macroReadout : this.microReadout
+  }
 
   episode = 0
   linesSolo = 0
@@ -158,7 +171,8 @@ export class FlyAgent {
     this.encoder = new VisualEncoder(io)
     this.featureIdx = Int32Array.from(new Set([...io.groups.DN, ...io.groups.MBON, ...(io.groups.VPN ?? [])]))
     this.features = new Float32Array(this.featureIdx.length)
-    this.readout = new Readout(this.featureIdx.length, N_PLACEMENTS, this.opts.readout, rng)
+    this.microReadout = new Readout(this.featureIdx.length, ACTIONS.length, this.opts.readout, rng)
+    this.macroReadout = new Readout(this.featureIdx.length, N_PLACEMENTS, this.opts.readout, rng)
 
     const visual = new Set<number>()
     for (const g of Object.values(io.retinas)) for (const row of g) for (const cell of row) for (const i of cell) visual.add(i)
@@ -209,12 +223,12 @@ export class FlyAgent {
     }
     this.guided = this.lessonLeft > 0 || opts.hintRate >= 1
     const best = this.guided ? bestPlacement(engine)! : null
-    const chosen = this.readout.act(f, valid, best ? placementIndex(best) : undefined)
-    if (best) this.readout.imitate(placementIndex(best))
+    const chosen = this.macroReadout.act(f, valid, best ? placementIndex(best) : undefined)
+    if (best) this.macroReadout.imitate(placementIndex(best))
     this.plan = placements.find((p) => placementIndex(p) === chosen) ?? placements[0]
-    this.confidence = this.readout.probs[chosen]
+    this.confidence = this.macroReadout.probs[chosen]
     const cols = Array(BOARD_COLS).fill(0)
-    for (const p of placements) cols[Math.min(BOARD_COLS - 1, Math.max(0, p.x + 1))] += this.readout.probs[placementIndex(p)]
+    for (const p of placements) cols[Math.min(BOARD_COLS - 1, Math.max(0, p.x + 1))] += this.macroReadout.probs[placementIndex(p)]
     this.columnProbs = cols
     this.steps = 0
   }
@@ -236,21 +250,112 @@ export class FlyAgent {
     this.pamBaseline += 0.05 * (pamRate - this.pamBaseline)
     if (Math.abs(dopamine) > 0.05) net.applyDopamine(dopamine, opts.dopamineEta)
 
+    // ──────────────────────────────────────────────────────────────────────────
+    // MODO MICRO: Libertad total de botones tecla por tecla
+    // ──────────────────────────────────────────────────────────────────────────
+    if (opts.controlMode !== 'macro') {
+      const f = this.features
+      const counts = net.counts
+      let norm = 0
+      for (let j = 0; j < f.length; j++) { f[j] = Math.log1p(counts[this.featureIdx[j]]); norm += f[j] * f[j] }
+      norm = Math.sqrt(norm) || 1
+      for (let j = 0; j < f.length; j++) f[j] /= norm
+
+      if (this.lessonLeft > 0) this.lessonLeft--
+      else if (opts.hintRate > 0 && this.rng() < opts.hintRate / (LESSON_PIECES * Math.max(0.05, 1 - opts.hintRate))) {
+        this.lessonLeft = LESSON_PIECES - 1
+      }
+      this.guided = this.lessonLeft > 0 || opts.hintRate >= 1
+
+      let teacherTargetAction: Action | undefined = undefined
+      if (this.guided) {
+        const best = bestPlacement(engine)
+        if (best) teacherTargetAction = teacherAction(engine, best)
+      }
+
+      // Todas las 7 acciones físicas están disponibles libremente
+      const valid = new Uint8Array(ACTIONS.length).fill(1)
+      const teacherIdx = teacherTargetAction !== undefined ? ACTIONS.indexOf(teacherTargetAction) : undefined
+      const chosenIdx = this.microReadout.act(f, valid, teacherIdx !== undefined && teacherIdx >= 0 ? teacherIdx : undefined)
+      if (teacherIdx !== undefined && teacherIdx >= 0) {
+        this.microReadout.imitate(teacherIdx)
+      }
+      const action = ACTIONS[chosenIdx]
+
+      this.events = { cleared: 0, locked: false, over: false }
+      if (action !== 'none') engine.applyAction(action)
+      engine.tick(opts.windowMs)
+
+      let reward = 0
+      const wasLocked = this.events.locked
+      if (this.events.locked) {
+        reward += LINE_REWARD[Math.min(4, this.events.cleared)]
+        if (opts.shaping) {
+          const feat = boardFeatures(engine.getObservation().board)
+          reward += -0.3 * (feat.holes - this.prevFeat.holes) - 0.03 * (feat.aggHeight - this.prevFeat.aggHeight - 4 + 10 * this.events.cleared)
+          if (feat.maxHeight > 10) reward -= 0.08 * (feat.maxHeight - 10)
+          this.prevFeat = feat
+        }
+        if (this.events.over) reward -= TOP_OUT_PENALTY
+        this.microReadout.learn(reward)
+        if (!this.guided) this.linesSolo += this.events.cleared
+        this.pendingReward = reward
+      }
+      this.episodeReward += reward
+      this.decisions++
+
+      const rates = {} as Record<ActivityGroup, number>
+      for (const g of ACTIVITY_GROUPS) rates[g] = this.groupRate(this.groupIdx[g])
+      const result: DecisionResult = {
+        action,
+        target: null,
+        confidence: this.microReadout.probs[chosenIdx],
+        columnProbs: this.columnProbs,
+        actionProbs: Array.from(this.microReadout.probs),
+        thought: false,
+        thinking: false,
+        aiming: false,
+        locked: wasLocked,
+        reward,
+        cleared: this.events.cleared,
+        gameOver: this.events.over,
+        guided: this.guided,
+        rates,
+        dopamine,
+      }
+      if (this.events.over) this.endEpisode()
+      return result
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // MODO MACRO: Planificación por colocaciones (rotación + columna)
+    // ──────────────────────────────────────────────────────────────────────────
     const isNewPiece = this.plan === null
     if (isNewPiece) {
       this.think()
-      this.thinkingLeft = opts.thinkingSteps ?? 0
-      this.dropLeft = opts.dropSteps ?? 0
+      this.thinkingLeft = opts.instantPlacement ? 0 : (opts.thinkingSteps ?? 0)
+      this.dropLeft = opts.instantPlacement ? 0 : (opts.dropSteps ?? 0)
     }
 
     let action: Action = 'none'
     let thinking = false
     let aiming = false
 
+    this.events = { cleared: 0, locked: false, over: false }
+
     if (this.thinkingLeft > 0) {
       this.thinkingLeft--
       action = 'none'
       thinking = true
+    } else if (opts.instantPlacement) {
+      // Modo Turbo: ejecutar todas las acciones mecánicas hasta hardDrop directamente
+      let moves = 0
+      while (this.plan && !this.events.locked && !this.events.over) {
+        const targetAction = moves++ > 15 ? 'hardDrop' : teacherAction(engine, this.plan)
+        engine.applyAction(targetAction)
+        action = targetAction
+        if (targetAction === 'hardDrop') break
+      }
     } else {
       const targetAction = teacherAction(engine, this.plan!)
       if (targetAction === 'hardDrop' && this.dropLeft > 0) {
@@ -260,13 +365,13 @@ export class FlyAgent {
       } else {
         action = this.steps++ > 15 ? 'hardDrop' : targetAction
       }
+      if (action !== 'none') engine.applyAction(action)
     }
 
-    this.events = { cleared: 0, locked: false, over: false }
-    if (action !== 'none') engine.applyAction(action)
     engine.tick(opts.windowMs)
 
     let reward = 0
+    const wasLocked = this.events.locked
     if (this.events.locked) {
       reward += LINE_REWARD[Math.min(4, this.events.cleared)]
       if (opts.shaping) {
@@ -277,7 +382,7 @@ export class FlyAgent {
         this.prevFeat = feat
       }
       if (this.events.over) reward -= TOP_OUT_PENALTY
-      this.readout.learn(reward)
+      this.macroReadout.learn(reward)
       if (!this.guided) this.linesSolo += this.events.cleared
       this.pendingReward = reward
       this.plan = null
@@ -297,6 +402,7 @@ export class FlyAgent {
       thought: isNewPiece,
       thinking,
       aiming,
+      locked: wasLocked,
       reward,
       cleared: this.events.cleared,
       gameOver: this.events.over,
@@ -313,6 +419,9 @@ export class FlyAgent {
       episode: this.episode, lines: this.engine.lines, linesSolo: this.linesSolo, pieces: this.engine.piecesPlaced,
       decisions: this.decisions, reward: this.episodeReward,
     })
+    if (this.history.length > 1000) {
+      this.history.splice(0, this.history.length - 1000)
+    }
     this.episode++
     this.linesSolo = 0
     this.plan = null
@@ -320,6 +429,8 @@ export class FlyAgent {
     this.dropLeft = 0
     this.lessonLeft = 0
     this.guided = false
+    this.microReadout.clearTrajectory()
+    this.macroReadout.clearTrajectory()
     this.engine.reset()
     // pendingReward se conserva: la mosca "siente" el top-out (amargo) al empezar la siguiente partida.
     this.episodeReward = 0
@@ -327,7 +438,7 @@ export class FlyAgent {
     this.prevFeat = { holes: 0, aggHeight: 0 }
   }
 
-  /** Estado aprendido: pesos KC→MBON + capa de lectura. */
+  /** Estado aprendido: pesos KC→MBON + capa de lectura activa. */
   exportWeights(): SavedWeights {
     return {
       plastic: this.net.getPlasticWeights(),
@@ -341,13 +452,41 @@ export class FlyAgent {
 
   /** Devuelve false si lo guardado no corresponde a este cerebro/lectura. */
   importWeights(s: SavedWeights): boolean {
-    if (s.W.length !== this.readout.W.length || s.plastic.length !== this.net.plasticCount) return false
+    if (s.plastic.length !== this.net.plasticCount) return false
     this.net.setPlasticWeights(s.plastic)
-    this.readout.W.set(s.W)
-    this.readout.b.set(s.b)
-    this.readout.baseline = s.baseline
+    if (s.W.length === this.microReadout.W.length) {
+      this.microReadout.W.set(s.W)
+      this.microReadout.b.set(s.b)
+      this.microReadout.baseline = s.baseline
+    } else if (s.W.length === this.macroReadout.W.length) {
+      this.macroReadout.W.set(s.W)
+      this.macroReadout.b.set(s.b)
+      this.macroReadout.baseline = s.baseline
+    } else {
+      return false
+    }
     this.episode = s.episode
     this.history.splice(0, this.history.length, ...s.history)
     return true
+  }
+
+  /** Reinicia completamente el aprendizaje del agente a su estado virgen. */
+  resetBrain() {
+    this.net.resetPlasticWeights()
+    this.microReadout.reset()
+    this.macroReadout.reset()
+    this.episode = 0
+    this.linesSolo = 0
+    this.history.length = 0
+    this.plan = null
+    this.thinkingLeft = 0
+    this.dropLeft = 0
+    this.lessonLeft = 0
+    this.guided = false
+    this.pendingReward = 0
+    this.episodeReward = 0
+    this.decisions = 0
+    this.prevFeat = { holes: 0, aggHeight: 0 }
+    this.engine.reset()
   }
 }

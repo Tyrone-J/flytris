@@ -52,6 +52,7 @@ function makeFrame(): Frame {
   }
   return {
     mode,
+    controlMode: a.opts.controlMode ?? 'micro',
     board: Array.from(obs.board),
     pieceCells: obs.pieceCells.filter(([r]) => r >= 0),
     ghostCells: obs.pieceCells.map(([r, c]) => [r + shift, c] as [number, number]).filter(([r]) => r >= 0),
@@ -61,7 +62,7 @@ function makeFrame(): Frame {
     lines: e.lines,
     linesSolo: a.linesSolo,
     pieces: e.piecesPlaced,
-    activity: Uint8Array.from(a.net.counts, (c) => Math.min(255, c)),
+    activity: mode === 'fast' ? new Uint8Array(0) : Uint8Array.from(a.net.counts, (c) => Math.min(255, c)),
     history: a.history.slice(-400),
     decisionsPerSecond: dps,
     totalDecisions: total,
@@ -89,9 +90,10 @@ function loop() {
     timer = setTimeout(loop, Math.max(0, wait))
   } else {
     const t0 = performance.now()
-    while (performance.now() - t0 < 250) decideOnce()
+    while (performance.now() - t0 < 200) decideOnce()
     post({ type: 'frame', frame: makeFrame() })
-    timer = setTimeout(loop, 0)
+    // Breve pausa (5ms) para permitir que el GC y la cola de eventos del navegador respiren
+    timer = setTimeout(loop, 5)
   }
 }
 
@@ -102,9 +104,11 @@ function setMode(m: Mode) {
     if (m === 'fast') {
       agent.opts.thinkingSteps = 0
       agent.opts.dropSteps = 0
+      agent.opts.instantPlacement = true
     } else {
       agent.opts.thinkingSteps = userThinkSteps
       agent.opts.dropSteps = userDropSteps
+      agent.opts.instantPlacement = false
     }
     post({ type: 'frame', frame: makeFrame() })
   }
@@ -144,6 +148,12 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       case 'mode':
         setMode(msg.mode)
         break
+      case 'controlMode':
+        if (agent) {
+          agent.opts.controlMode = msg.mode
+          post({ type: 'frame', frame: makeFrame() })
+        }
+        break
       case 'shaping':
         if (agent) agent.opts.shaping = msg.on
         break
@@ -165,6 +175,12 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       case 'import':
         if (agent) {
           if (!agent.importWeights(msg.weights)) console.warn('Saved weights do not match this brain; starting fresh')
+          post({ type: 'frame', frame: makeFrame() })
+        }
+        break
+      case 'reset':
+        if (agent) {
+          agent.resetBrain()
           post({ type: 'frame', frame: makeFrame() })
         }
         break
