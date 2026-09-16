@@ -139,20 +139,30 @@ export function App() {
             ⚡ Train fast (Turbo)
           </button>
           <button className={mode === 'pause' ? 'on' : ''} disabled={!ready} onClick={() => setMode('pause')}>⏸ Pause</button>
-          <label className="toggle" title="Modo de control de la mosca: Libre tecla a tecla (micro-acciones) o Asistido (macro-colocaciones CPG)">
-            🎮 Control
-            <select
-              value={controlMode}
-              onChange={(e) => {
-                const cm = e.target.value as ControlMode
-                setControlMode(cm)
-                send({ type: 'controlMode', mode: cm })
+          <div className="btn-group" title="Modo de control del agente">
+            <button
+              className={controlMode === 'macro' ? 'on' : ''}
+              disabled={!ready}
+              onClick={() => {
+                setControlMode('macro')
+                send({ type: 'controlMode', mode: 'macro' })
               }}
+              title="Modo Asistido (Macro): La mosca decide la columna y rotación óptima de cada pieza. Aprende mucho más rápido."
             >
-              <option value="micro">Libre (Micro-teclas)</option>
-              <option value="macro">Asistido (Macro CPG)</option>
-            </select>
-          </label>
+              🧠 Asistido (Macro)
+            </button>
+            <button
+              className={controlMode === 'micro' ? 'on' : ''}
+              disabled={!ready}
+              onClick={() => {
+                setControlMode('micro')
+                send({ type: 'controlMode', mode: 'micro' })
+              }}
+              title="Modo Libre (Teclas): La mosca controla los 7 botones físicos tecla a tecla."
+            >
+              🎮 Libre (Teclas)
+            </button>
+          </div>
           <label className="toggle">
             <input type="checkbox" checked={shaping} onChange={(e) => { setShaping(e.target.checked); send({ type: 'shaping', on: e.target.checked }) }} />
             Hints (holes/height)
