@@ -16,7 +16,8 @@ export interface EncoderRates {
   off: number
 }
 
-export const DEFAULT_RATES: EncoderRates = { on: 80, off: 0 }
+// 150 Hz (tasa típica de Shiu): con 80 Hz la forma de la pieza casi no se distinguía aguas abajo (scripts/compare-brains.ts).
+export const DEFAULT_RATES: EncoderRates = { on: 150, off: 0 }
 
 function setGrid(rates: Float32Array, grid: Grid, r: number, c: number, hz: number) {
   if (r < 0 || r >= grid.length) return

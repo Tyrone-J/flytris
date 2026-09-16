@@ -160,6 +160,9 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       case 'hint':
         if (agent) agent.opts.hintRate = msg.rate
         break
+      case 'shadow':
+        if (agent) agent.opts.shadowTeacher = msg.strength
+        break
       case 'speed':
         watchPaceMs = msg.paceMs
         userThinkSteps = msg.thinkSteps

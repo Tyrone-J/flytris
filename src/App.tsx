@@ -25,6 +25,7 @@ export function App() {
   const [frame, setFrame] = useState<Frame | null>(null)
   const [shaping, setShaping] = useState(true)
   const [hint, setHint] = useState(30)
+  const [shadow, setShadow] = useState(30)
   const [metric, setMetric] = useState<'pieces' | 'lines' | 'linesSolo'>('pieces')
   const [pace, setPace] = useState(280)
   const [thinkSteps, setThinkSteps] = useState(2)
@@ -134,23 +135,12 @@ export function App() {
             className={mode === 'fast' ? 'on' : ''}
             disabled={!ready}
             onClick={() => setMode('fast')}
-            title="Entrenamiento acelerado Turbo: evalúa el conectoma 1 vez por pieza y entrena a ~18 piezas/s"
+            title="Fast training: no animation, the brain runs as fast as it can"
           >
-            ⚡ Train fast (Turbo)
+            ⚡ Train fast
           </button>
           <button className={mode === 'pause' ? 'on' : ''} disabled={!ready} onClick={() => setMode('pause')}>⏸ Pause</button>
-          <div className="btn-group" title="Modo de control del agente">
-            <button
-              className={controlMode === 'macro' ? 'on' : ''}
-              disabled={!ready}
-              onClick={() => {
-                setControlMode('macro')
-                send({ type: 'controlMode', mode: 'macro' })
-              }}
-              title="Modo Asistido (Macro): La mosca decide la columna y rotación óptima de cada pieza. Aprende mucho más rápido."
-            >
-              🧠 Asistido (Macro)
-            </button>
+          <div className="btn-group" title="How the fly controls the game">
             <button
               className={controlMode === 'micro' ? 'on' : ''}
               disabled={!ready}
@@ -158,9 +148,20 @@ export function App() {
                 setControlMode('micro')
                 send({ type: 'controlMode', mode: 'micro' })
               }}
-              title="Modo Libre (Teclas): La mosca controla los 7 botones físicos tecla a tecla."
+              title="Free keys: every 100 ms the fly's brain picks one of the 7 buttons. The most authentic mode; learns slower."
             >
-              🎮 Libre (Teclas)
+              🎮 Free keys
+            </button>
+            <button
+              className={controlMode === 'macro' ? 'on' : ''}
+              disabled={!ready}
+              onClick={() => {
+                setControlMode('macro')
+                send({ type: 'controlMode', mode: 'macro' })
+              }}
+              title="Placement: the brain decides column and rotation once per piece, then the fly presses the keys to get there. Learns faster."
+            >
+              🧠 Placement
             </button>
           </div>
           <label className="toggle">
@@ -172,6 +173,13 @@ export function App() {
             <input type="range" min={0} max={100} value={hint} onChange={(e) => { const v = Number(e.target.value); setHint(v); send({ type: 'hint', rate: v / 100 }) }} />
             {hint}%
           </label>
+          {controlMode === 'micro' && (
+            <label className="toggle" title="Background teacher (free keys only): on every key press the fly gets a weak nudge toward the key a classic player would press, even outside lessons. Speeds up learning a lot; 0% = pure reward learning.">
+              🫥 Background
+              <input type="range" min={0} max={100} value={shadow} onChange={(e) => { const v = Number(e.target.value); setShadow(v); send({ type: 'shadow', strength: v / 100 }) }} />
+              {shadow}%
+            </label>
+          )}
           <label className="toggle" title="Movement pace and delay between decisions in Watch mode">
             ⏱ Pace
             <input
@@ -244,12 +252,13 @@ export function App() {
         <section className="game panel">
           <div className="stats">
             <FlySays decision={d} />
-            <h3>Where does it want the piece?</h3>
+            <h3>{controlMode === 'micro' ? 'Which button does it want?' : 'Where does it want the piece?'}</h3>
             <ColumnBars decision={d} />
             <Stat label="Episode" value={frame?.episode ?? 0} />
             <Stat label="Lines (solo / teacher)" value={`${frame?.linesSolo ?? 0} / ${(frame?.lines ?? 0) - (frame?.linesSolo ?? 0)}`} />
             <Stat label="Pieces" value={frame?.pieces ?? 0} />
-            <Stat label="Reward" value={d ? d.reward.toFixed(2) : '—'} highlight={d ? (d.reward > 0 ? 'good' : d.reward < 0 ? 'bad' : undefined) : undefined} />
+            <Stat label="Reward (last piece)" value={d ? d.reward.toFixed(2) : '—'} />
+            <Stat label="Feeling (vs. usual)" value={d ? (d.feeling > 0.05 ? '🍬 sugar ' : d.feeling < -0.05 ? '🤢 bitter ' : '· ') + d.feeling.toFixed(2) : '—'} highlight={d ? (d.feeling > 0.05 ? 'good' : d.feeling < -0.05 ? 'bad' : undefined) : undefined} />
           </div>
           <BoardCanvas frame={frame} />
         </section>
@@ -281,9 +290,9 @@ export function App() {
               {info.neurons.toLocaleString()} real neurons and {info.connections.toLocaleString()} connections from FlyWire, simulated
               as integrate-and-fire (Shiu et al. 2024). The board is projected onto columnar visual neurons of the medulla
               (Tm20, Tm4, Tm3); clearing a line stimulates its sugar and dopamine neurons, which modify{' '}
-              {info.plasticSynapses.toLocaleString()} mushroom-body synapses; topping out tastes bitter. For each piece, an artificial readout layer
-              ({info.readoutInputs} neurons → 48 placements) decides where the piece goes, then the fly presses the buttons to get it
-              there and learns from the same reward. Now and then a "teacher" (classic Tetris player) shows it where the piece should go
+              {info.plasticSynapses.toLocaleString()} mushroom-body synapses; topping out tastes bitter. Every 100 ms an artificial readout layer
+              (the activity of {info.readoutInputs.toLocaleString()} neurons → 7 buttons) turns the brain's spikes into a key press, and learns from the same reward
+              (in Placement mode it decides column and rotation once per piece instead). Now and then a "teacher" (classic Tetris player) shows it where the piece should go
               so it sees how a line is cleared and feels it as a reward. The board→eye mapping and the readout are
               simplifications; it learns slowly.
             </p>

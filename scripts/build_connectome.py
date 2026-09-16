@@ -128,7 +128,11 @@ def main() -> None:
     ap.add_argument("--per-cell", type=int, default=2, help="fotorreceptores por celda del tablero y por ojo")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--probe", action="store_true", help="exporta el cerebro completo a data/probe/ para scripts/probe-visual.ts")
+    ap.add_argument("--out", type=str, default=None, help="carpeta de salida (por defecto public/connectome)")
     args = ap.parse_args()
+    global OUT
+    if args.out:
+        OUT = Path(args.out)
     rng = np.random.default_rng(args.seed)
 
     download()
@@ -198,11 +202,14 @@ def main() -> None:
     # Prioridad: caminos más cortos primero; a igual longitud, neuronas con más sinapsis fuertes.
     degree = np.bincount(src, minlength=n_all) + np.bincount(dst, minlength=n_all)
     order = on_path[np.lexsort((-degree[on_path], path_len[on_path]))]
-    budget = args.max_neurons - len(required)
-    if budget < 0:
-        fail(f"los grupos obligatorios ({len(required)}) superan --max-neurons")
-    extra = order[~np.isin(order, required)][:budget]
-    keep = np.unique(np.concatenate([required, extra]))
+    if args.max_neurons >= n_all:
+        keep = np.arange(n_all)  # cerebro completo, sin recortar
+    else:
+        budget = args.max_neurons - len(required)
+        if budget < 0:
+            fail(f"los grupos obligatorios ({len(required)}) superan --max-neurons")
+        extra = order[~np.isin(order, required)][:budget]
+        keep = np.unique(np.concatenate([required, extra]))
     print(f"Subconjunto: {len(keep)} neuronas ({len(on_path)} en caminos entrada→salida)")
 
     # ── Reindexado y CSR ────────────────────────────────────────────────────

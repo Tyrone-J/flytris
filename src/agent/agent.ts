@@ -25,6 +25,11 @@ export interface AgentOptions {
   shaping: boolean
   /** Fracción de piezas en las que el maestro guía la pata de la mosca (0 = nunca, 1 = siempre). */
   hintRate: number
+  /**
+   * Maestro de fondo (solo modo teclas): en cada pulsación, aunque no haya lección, la lectura recibe una
+   * corrección débil hacia la tecla que pulsaría el maestro. 0 = apagado, 1 = tan fuerte como una lección.
+   */
+  shadowTeacher: number
   /** Pasos de deliberación/pensamiento al aparecer una nueva pieza antes de moverse. */
   thinkingSteps?: number
   /** Pasos de pausa de puntería al alinearse con la columna objetivo antes del hardDrop. */
@@ -45,6 +50,7 @@ export const DEFAULT_AGENT: AgentOptions = {
   gravityMs: 1000,
   shaping: true,
   hintRate: 0.3,
+  shadowTeacher: 0.3,
   thinkingSteps: 2,
   dropSteps: 1,
   instantPlacement: false,
@@ -86,6 +92,8 @@ export interface DecisionResult {
   /** true si la pieza se bloqueó en el tablero en esta ventana. */
   locked?: boolean
   reward: number
+  /** Lo que siente la mosca: recompensa menos lo que solía recibir (error de predicción). >0 azúcar, <0 amargo. */
+  feeling: number
   cleared: number
   gameOver: boolean
   /** true si esta pieza la guía el maestro. */
@@ -148,6 +156,11 @@ export class FlyAgent {
   private confidence = 0
   private columnProbs: number[] = Array(BOARD_COLS).fill(0.1)
   private pendingReward = 0
+  /** Media móvil de la recompensa por pieza: la "expectativa" con la que se compara cada resultado. */
+  private rewardMean = 0
+  private microNewPiece = true
+  /** Colocación que haría el maestro con la pieza actual (se calcula una vez por pieza). */
+  private shadowPlan: Placement | null = null
   private pamBaseline = 0
   private episodeReward = 0
   private decisions = 0
@@ -169,7 +182,12 @@ export class FlyAgent {
       onGameOver: () => { this.events.over = true },
     }
     this.encoder = new VisualEncoder(io)
-    this.featureIdx = Int32Array.from(new Set([...io.groups.DN, ...io.groups.MBON, ...(io.groups.VPN ?? [])]))
+    // La lectura ve la actividad de TODO el cerebro menos las neuronas de entrada visual: con solo
+    // DN+MBON+VPN casi no llegaba información del tablero (scripts/compare-brains.ts: 68% vs 94% al
+    // decodificar qué mitad del tablero está más llena).
+    const inputs = new Set<number>()
+    for (const g of Object.values(io.retinas)) for (const row of g) for (const cell of row) for (const i of cell) inputs.add(i)
+    this.featureIdx = Int32Array.from({ length: data.n }, (_, i) => i).filter((i) => !inputs.has(i))
     this.features = new Float32Array(this.featureIdx.length)
     this.microReadout = new Readout(this.featureIdx.length, ACTIONS.length, this.opts.readout, rng)
     this.macroReadout = new Readout(this.featureIdx.length, N_PLACEMENTS, this.opts.readout, rng)
@@ -195,6 +213,16 @@ export class FlyAgent {
     for (const i of sugar) rates[i] = pos * this.opts.sugarHz
     for (const i of PAM) rates[i] = pos * this.opts.pamHz
     for (const i of bitter) rates[i] = neg * this.opts.bitterHz
+  }
+
+  /**
+   * Convierte la recompensa en sensación. Como la dopamina real, codifica el error de predicción:
+   * mejor de lo esperado → azúcar; peor → amargo. Así la mosca no "sufre" en cada pieza normal.
+   */
+  private feel(reward: number): number {
+    const feeling = reward - this.rewardMean
+    this.rewardMean += 0.05 * (reward - this.rewardMean)
+    return feeling
   }
 
   private groupRate(idx: Int32Array): number {
@@ -261,24 +289,26 @@ export class FlyAgent {
       norm = Math.sqrt(norm) || 1
       for (let j = 0; j < f.length; j++) f[j] /= norm
 
-      if (this.lessonLeft > 0) this.lessonLeft--
-      else if (opts.hintRate > 0 && this.rng() < opts.hintRate / (LESSON_PIECES * Math.max(0.05, 1 - opts.hintRate))) {
-        this.lessonLeft = LESSON_PIECES - 1
+      // Las lecciones se cuentan por pieza (no por pulsación): 10 piezas seguidas guiadas.
+      if (this.microNewPiece) {
+        this.microNewPiece = false
+        if (this.lessonLeft > 0) this.lessonLeft--
+        else if (opts.hintRate > 0 && this.rng() < opts.hintRate / (LESSON_PIECES * Math.max(0.05, 1 - opts.hintRate))) {
+          this.lessonLeft = LESSON_PIECES - 1
+        }
+        this.guided = this.lessonLeft > 0 || opts.hintRate >= 1
+        this.shadowPlan = this.guided || opts.shadowTeacher > 0 ? bestPlacement(engine) : null
       }
-      this.guided = this.lessonLeft > 0 || opts.hintRate >= 1
 
-      let teacherTargetAction: Action | undefined = undefined
-      if (this.guided) {
-        const best = bestPlacement(engine)
-        if (best) teacherTargetAction = teacherAction(engine, best)
-      }
+      // Tecla que pulsaría el maestro ahora mismo (si hay lección o maestro de fondo).
+      const teacherIdx = this.shadowPlan ? ACTIONS.indexOf(teacherAction(engine, this.shadowPlan)) : -1
 
       // Todas las 7 acciones físicas están disponibles libremente
       const valid = new Uint8Array(ACTIONS.length).fill(1)
-      const teacherIdx = teacherTargetAction !== undefined ? ACTIONS.indexOf(teacherTargetAction) : undefined
-      const chosenIdx = this.microReadout.act(f, valid, teacherIdx !== undefined && teacherIdx >= 0 ? teacherIdx : undefined)
-      if (teacherIdx !== undefined && teacherIdx >= 0) {
-        this.microReadout.imitate(teacherIdx)
+      const chosenIdx = this.microReadout.act(f, valid, this.guided && teacherIdx >= 0 ? teacherIdx : undefined)
+      if (teacherIdx >= 0) {
+        // En lección: copia completa. Fuera de lección: corrección débil del maestro de fondo.
+        this.microReadout.imitate(teacherIdx, this.guided ? 1 : opts.shadowTeacher)
       }
       const action = ACTIONS[chosenIdx]
 
@@ -287,8 +317,10 @@ export class FlyAgent {
       engine.tick(opts.windowMs)
 
       let reward = 0
+      let feeling = 0
       const wasLocked = this.events.locked
       if (this.events.locked) {
+        this.microNewPiece = true
         reward += LINE_REWARD[Math.min(4, this.events.cleared)]
         if (opts.shaping) {
           const feat = boardFeatures(engine.getObservation().board)
@@ -299,7 +331,8 @@ export class FlyAgent {
         if (this.events.over) reward -= TOP_OUT_PENALTY
         this.microReadout.learn(reward)
         if (!this.guided) this.linesSolo += this.events.cleared
-        this.pendingReward = reward
+        feeling = this.feel(reward)
+        this.pendingReward = feeling
       }
       this.episodeReward += reward
       this.decisions++
@@ -317,6 +350,7 @@ export class FlyAgent {
         aiming: false,
         locked: wasLocked,
         reward,
+        feeling,
         cleared: this.events.cleared,
         gameOver: this.events.over,
         guided: this.guided,
@@ -371,6 +405,7 @@ export class FlyAgent {
     engine.tick(opts.windowMs)
 
     let reward = 0
+    let feeling = 0
     const wasLocked = this.events.locked
     if (this.events.locked) {
       reward += LINE_REWARD[Math.min(4, this.events.cleared)]
@@ -384,7 +419,8 @@ export class FlyAgent {
       if (this.events.over) reward -= TOP_OUT_PENALTY
       this.macroReadout.learn(reward)
       if (!this.guided) this.linesSolo += this.events.cleared
-      this.pendingReward = reward
+      feeling = this.feel(reward)
+      this.pendingReward = feeling
       this.plan = null
       this.thinkingLeft = 0
       this.dropLeft = 0
@@ -404,6 +440,7 @@ export class FlyAgent {
       aiming,
       locked: wasLocked,
       reward,
+      feeling,
       cleared: this.events.cleared,
       gameOver: this.events.over,
       guided: this.guided,
@@ -429,6 +466,8 @@ export class FlyAgent {
     this.dropLeft = 0
     this.lessonLeft = 0
     this.guided = false
+    this.microNewPiece = true
+    this.shadowPlan = null
     this.microReadout.clearTrajectory()
     this.macroReadout.clearTrajectory()
     this.engine.reset()
@@ -484,6 +523,9 @@ export class FlyAgent {
     this.lessonLeft = 0
     this.guided = false
     this.pendingReward = 0
+    this.rewardMean = 0
+    this.microNewPiece = true
+    this.shadowPlan = null
     this.episodeReward = 0
     this.decisions = 0
     this.prevFeat = { holes: 0, aggHeight: 0 }

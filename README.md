@@ -22,6 +22,7 @@ npm run dev       # Inicia la aplicación en http://localhost:5173
 | `npx vite-node scripts/diagnose.ts` | Diagnostica la velocidad de disparo del cerebro y la propagación sensorial a neuronas de salida. |
 | `npm run train -- --episodes 20 --hint 40` | Entrena sin interfaz gráfica (modo headless) y compara con una línea base aleatoria. |
 | `python scripts/build_connectome.py --probe` | Prueba en el cerebro completo qué tipos visuales propagan la señal. |
+| `npx vite-node scripts/compare-brains.ts --label side --readout all` | Mide cuánta información del tablero llega a la lectura (compara cerebros, tasas, ventanas). |
 
 ---
 
@@ -39,10 +40,10 @@ Tablero (20×10) ──► Neuronas visuales retinotópicas Tm20 / Tm4 / Tm3 (ta
                  Decisión del Agente:
      ┌────────────────────┴────────────────────┐
      ▼                                         ▼
-Modo Micro-Acciones (Libre)               Modo Macro (Asistido)
+Modo Teclas libres (por defecto)          Modo Colocación
 7 botones físicos individuales            48 colocaciones posibles
 (←, →, ↻, ↺, ↓, ⤓, ·)                     (4 giros × 12 columnas)
-Paso a paso / Deshacer rotaciones         Ejecución directa por CPG
+Una tecla cada 100 ms                     Teclas hasta llegar al objetivo
      │                                         │
      └────────────────────┬────────────────────┘
                           ▼
@@ -64,24 +65,26 @@ Paso a paso / Deshacer rotaciones         Ejecución directa por CPG
 
 ## 🎮 Nuevas Características y Sistemas
 
-### 1. Modos de Control: Libre (Micro-teclas) vs Asistido (Macro CPG)
+### 1. Modos de control: Teclas libres (por defecto) vs Colocación
 - **Modo Libre (Micro-teclas):** La mosca tiene **libertad absoluta** para evaluar y pulsar de forma independiente cualquiera de los **7 botones físicos** (`left`, `right`, `rotateCW`, `rotateCCW`, `softDrop`, `hardDrop`, `none`). Puede girar hacia un lado y luego hacia el otro para deshacer, empujar contra la pared o dejar caer la pieza con la gravedad.
 - **Aprendizaje por Trayectoria con Descuento Temporal ($\gamma = 0.95$):** En modo micro, un búfer registra la secuencia de teclas durante la caída de cada pieza; al bloquearse o limpiar líneas, la recompensa se retropropaga con descuento a todas las acciones que contribuyeron a la jugada.
-- **Modo Asistido (Macro CPG):** Planifica la columna y orientación final y utiliza un generador central de patrones locomotor para llegar allí directamente.
+- **Modo Colocación:** el cerebro decide una vez por pieza la columna y el giro (48 opciones) y la mosca pulsa las teclas para llegar ahí. Aprende más rápido porque la recompensa es por decisión.
+- **Lectura de todo el cerebro:** la capa de lectura ve la actividad de las ~48k neuronas no visuales. Con solo DN+MBON+VPN casi no llegaba información del tablero (`scripts/compare-brains.ts`: decodificar qué mitad está más llena pasa del 68% al 94%). El cerebro completo de 138k neuronas **no** aporta más información y es 2,7× más lento, por eso se mantiene el subconjunto de 50k.
+- **Maestro de fondo (solo teclas):** control `🫥 Background`; en cada pulsación la lectura recibe una corrección débil hacia la tecla del maestro, también fuera de las lecciones.
+- **Sensación = error de predicción:** como la dopamina real, la mosca siente azúcar si la pieza salió mejor de lo habitual y amargo si salió peor, no el valor absoluto de la recompensa. Así no sufre en cada pieza normal.
 - **Visualización en Vivo (`src/ui/DecisionBars.tsx`):** Barras interactivas con las probabilidades en vivo de los 7 botones físicos con sus símbolos y colores.
 
 ### 2. Modo Turbo de Entrenamiento Rápido (`⚡ Train fast`)
-- En modo rápido, el conectoma se simula una sola vez por pieza y aplica la colocación de golpe en memoria.
-- **Rendimiento:** Acelera el entrenamiento de **~2.7 piezas/s a ~16–18 piezas/s** (**más de 6.3x más rápido**). 100 partidas se completan en 3 a 4 minutos.
+- Sin animación ni pausas; el cerebro corre tan rápido como puede. En modo Colocación además se simula una sola ventana por pieza (~15 piezas/s); en modo Teclas libres cada tecla necesita su ventana de cerebro (~2-3 piezas/s).
 
 ### 3. Motor de Audio Estilo TETR.IO (`src/sound.ts`)
-- Sonidos nativos con Web Audio API de **latencia 0 ms** para rotaciones, desplazamientos, impactos secos de bloqueo, campanillas armónicas por líneas (single, double, triple, tetris) y derrota.
+- Sonidos con Web Audio API para rotaciones, desplazamientos, impactos secos de bloqueo, campanillas armónicas por líneas (single, double, triple, tetris) y derrota.
 - Control en cabecera `🔊 Audio / 🔇 Muted` persistente en `localStorage`.
 
 ### 4. HUD de Telemetría Biológica en Tablero (`src/ui/BoardCanvas.tsx`)
 - Superposición tipo terminal en la esquina superior izquierda del tablero:
-  - `MALECNS v1.0 3D BIOLOGICAL CONNECTOME`
-  - `LOCOMOTOR CPG STEPPING WAVE [{actionState}]` (muestra en tiempo real si camina, rota, apunta, delibera o bloquea).
+  - `FLYWIRE CONNECTOME · 50k NEURONS`
+  - `FLY STATE [...]` (muestra en tiempo real si camina, rota, apunta, delibera o bloquea).
 
 ### 5. Controles de Ritmo y Deliberación
 - `⏱ Pace` (100–600 ms): velocidad de paso a paso en modo visualización.

@@ -15,19 +15,24 @@ function arg(name: string, def: number): number {
 const episodes = arg('episodes', 10)
 const maxDecisions = arg('max-decisions', 3000)
 const seed = arg('seed', 1)
+const modeArg = process.argv.includes('--mode') ? process.argv[process.argv.indexOf('--mode') + 1] : undefined
+const controlMode = modeArg === 'macro' ? 'macro' : 'micro'
 
 const buf = readFileSync('public/connectome/brain.bin')
 const data = parseBrainBin(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
 const io = JSON.parse(readFileSync('public/connectome/io.json', 'utf8')) as ConnectomeIO
 
-const agent = new FlyAgent(data, io, { seed })
+const agent = new FlyAgent(data, io, { seed, controlMode, instantPlacement: true, thinkingSteps: 0, dropSteps: 0 })
+console.log(`Modo de control: ${controlMode}`)
 console.log(`Cerebro: ${data.n} neuronas, ${data.nnz} conexiones, ${agent.net.plasticCount} sinapsis KC→MBON plásticas, ${agent.readout.nIn} entradas a la lectura`)
 
 const base = randomBaseline(50, agent.opts.windowMs, agent.opts.gravityMs, maxDecisions)
 console.log(`Azar: ${base.lines.toFixed(2)} líneas, ${base.pieces.toFixed(1)} piezas por episodio\n`)
 const hint = arg('hint', DEFAULT_AGENT.hintRate * 100) / 100
 agent.opts.hintRate = hint
-console.log(`Maestro guía el ${(hint * 100).toFixed(0)}% de las piezas\n`)
+const shadow = arg('shadow', DEFAULT_AGENT.shadowTeacher * 100) / 100
+agent.opts.shadowTeacher = shadow
+console.log(`Maestro guía el ${(hint * 100).toFixed(0)}% de las piezas; maestro de fondo ${(shadow * 100).toFixed(0)}%\n`)
 console.log('episodio  líneas  solas  piezas  decisiones  recompensa  ms/decisión')
 
 const t0 = performance.now()

@@ -44,8 +44,8 @@ Todo el cálculo neuronal pesado se delega a un **Web Worker dedicado** (`src/ag
 
 ### Implementación: [`src/ui/BoardCanvas.tsx`](src/ui/BoardCanvas.tsx) y [`src/styles.css`](src/styles.css)
 - **Diseño:** Superposición fija en la esquina superior izquierda sobre el canvas del tablero de Tetris:
-  - **Línea 1 (Blanco terminal monospace):** `MALECNS v1.0 3D BIOLOGICAL CONNECTOME`
-  - **Línea 2 (Verde brillante CPG):** `LOCOMOTOR CPG STEPPING WAVE [{actionState}]`
+  - **Línea 1 (Blanco terminal monospace):** `FLYWIRE CONNECTOME · 50k NEURONS`
+  - **Línea 2 (Verde brillante CPG):** `FLY STATE [...]`
 - **Estados telemetrizados:** Refleja en tiempo real el estado motor del agente (`[WALK]`, `[WALK LEFT]`, `[WALK RIGHT]`, `[ROTATE CW]`, `[ROTATE CCW]`, `[SOFT DROP]`, `[HARD DROP]`, `[THINKING]`, `[LOCK TARGET]`, `[REWARD]`, `[TOP OUT]`, `[STANDBY]`).
 
 ---
@@ -82,7 +82,7 @@ Todo el cálculo neuronal pesado se delega a un **Web Worker dedicado** (`src/ag
 - **Arquitectura Dual de Capas de Lectura en [`FlyAgent`](src/agent/agent.ts):**
   - `microReadout`: evalúa 7 salidas (botones físicos) para el modo libre.
   - `macroReadout`: evalúa 48 salidas (rotaciones × columnas) para el modo asistido clásico.
-  - Selector en la UI: `🎮 Control: Libre (Micro-teclas) / Asistido (Macro CPG)`.
+  - Selector en la UI: `🎮 Control: Libre (Micro-teclas) / Colocación`.
 - **Aprendizaje por Refuerzo con Descuento Temporal ($\gamma = 0.95$):**
   - Al bloquear una pieza, la recompensa/castigo se propaga hacia atrás en el tiempo a todas las teclas pulsadas durante esa caída mediante gradiente de política REINFORCE con baseline.
 - **Barras de Botones en Vivo:**
@@ -132,7 +132,7 @@ Todo el cálculo neuronal pesado se delega a un **Web Worker dedicado** (`src/ag
 | [`src/sound.ts`](src/sound.ts) | Motor de audio nativo con Web Audio API para efectos de sonido de latencia cero estilo TETR.IO. |
 | [`src/tetris/engine.ts`](src/tetris/engine.ts) | Motor de Tetris Guideline completo con sistema de rotación SRS estándar, SRS+, SRS 180°, hold y generador 7-bag. |
 | [`src/brain/lif.ts`](src/brain/lif.ts) | Simulador biofísico *Leaky Integrate-and-Fire* de 50.000 neuronas con sinapsis alfa, retardo axónico, plasticidad dopaminérgica KC→MBON y reinicio de pesos plásticos. |
-| [`src/ui/BoardCanvas.tsx`](src/ui/BoardCanvas.tsx) | Renderizado 2D del tablero de juego y **HUD de telemetría neurobiológica MaleCNS / CPG**. |
+| [`src/ui/BoardCanvas.tsx`](src/ui/BoardCanvas.tsx) | Renderizado 2D del tablero de juego y **HUD con el estado de la mosca**. |
 | [`src/ui/DecisionBars.tsx`](src/ui/DecisionBars.tsx) | Barras de probabilidades en tiempo real (probabilidades de columnas en macro, o probabilidades de los 7 botones físicos en micro). |
 | [`src/App.tsx`](src/App.tsx) | Componente raíz de React con la barra de herramientas, controles de ritmo, selector de modo de control, audio, botón de Reset y autoguardado inteligente. |
 | [`public/sounds/`](public/sounds/) | Archivos WAV de alta fidelidad para rotación, movimiento, bloqueo, limpieza de líneas y derrota. |

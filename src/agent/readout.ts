@@ -106,10 +106,9 @@ export class Readout {
       const g = step * ((o === target ? 1 : 0) - probs[o])
       b[o] = Math.max(-5, Math.min(5, b[o] + g))
       const row = o * nIn
-      for (let j = 0; j < nIn; j++) {
-        // Regla de actualización con leve decaimiento L2 (0.9999) para evitar saturación de pesos a largo plazo
-        W[row + j] = (W[row + j] + g * x[j]) * 0.9999
-      }
+      // Sin decaimiento de pesos: en modo teclas hay ~30 actualizaciones por pieza y un 0,9999 por
+      // actualización hacía olvidar la mitad de lo aprendido cada ~200 piezas.
+      for (let j = 0; j < nIn; j++) W[row + j] += g * x[j]
     }
   }
 
@@ -150,10 +149,10 @@ export class Readout {
     this.clearTrajectory()
   }
 
-  /** Lección del maestro: acerca la política a `target` sin esperar recompensa. */
-  imitate(target: number) {
-    if (this.lastX) {
-      this.push(this.p.imitationLr, target, this.lastX, this.probs)
+  /** Lección del maestro: acerca la política a `target` sin esperar recompensa. `scale` atenúa la lección. */
+  imitate(target: number, scale = 1) {
+    if (this.lastX && scale > 0) {
+      this.push(this.p.imitationLr * scale, target, this.lastX, this.probs)
     }
   }
 }

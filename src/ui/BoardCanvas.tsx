@@ -94,8 +94,8 @@ export function BoardCanvas({ frame }: { frame: Frame | null }) {
     <div className="board-container">
       <canvas ref={ref} className="board" width={BOARD_COLS * CELL} height={BOARD_ROWS * CELL} />
       <div className="board-hud">
-        <div className="board-hud-title">MALECNS v1.0 3D BIOLOGICAL CONNECTOME</div>
-        <div className="board-hud-action">LOCOMOTOR CPG STEPPING WAVE [{actionState}]</div>
+        <div className="board-hud-title">FLYWIRE CONNECTOME · 50k NEURONS</div>
+        <div className="board-hud-action">FLY STATE [{actionState}]</div>
       </div>
     </div>
   )

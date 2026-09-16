@@ -38,7 +38,7 @@ export function FlySays({ decision }: { decision: DecisionResult | null }) {
       <span className="fly-says-sub">
         {decision.guided ? '🎓 teacher lesson · ' : ''}
         {decision.actionProbs
-          ? `libertad tecla a tecla · ${(decision.confidence * 100).toFixed(0)}% prob`
+          ? `free keys · ${(decision.confidence * 100).toFixed(0)}% for this button`
           : decision.target
           ? `target col ${decision.target.x + 1}, rot ${decision.target.r} · ${(decision.confidence * 100).toFixed(0)}% sure`
           : 'piece locked'}
@@ -62,7 +62,7 @@ export function ColumnBars({ decision }: { decision: DecisionResult | null }) {
     const probs = decision.actionProbs
     const max = Math.max(...probs, 1e-6)
     return (
-      <div className="colbars" title="Preferencia de la mosca por cada botón físico (micro-acciones libres)">
+      <div className="colbars" title="How much the fly wants each button right now">
         {ACTIONS.map((a, i) => {
           const info = ACTION_INFO[a]
           const p = probs[i] ?? 0
