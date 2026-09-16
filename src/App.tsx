@@ -246,7 +246,7 @@ export function App() {
 
       <main>
         <section className="scene panel">
-          <FlyScene action={d?.action ?? null} pressSeq={frame?.totalDecisions ?? 0} cleared={d?.cleared ?? 0} />
+          <FlyScene action={d?.action ?? null} pressSeq={frame?.totalDecisions ?? 0} cleared={d?.cleared ?? 0} frame={frame} />
           <div className="scene-caption">
             {mode === 'fast' ? `⚡ Turbo Training · ${frame?.decisionsPerSecond.toFixed(0) ?? 0} pieces/s` : 'Drag to rotate the camera'}
           </div>

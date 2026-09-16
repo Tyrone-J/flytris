@@ -1,11 +1,104 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls, RoundedBox, Sparkles } from '@react-three/drei'
 import * as THREE from 'three'
 import type { Action } from '../tetris/engine'
-import { ACTIONS } from '../tetris/engine'
+import { ACTIONS, BOARD_COLS, BOARD_ROWS, PIECE_COLORS, PIECE_KEYS } from '../tetris/engine'
+import type { Frame } from '../agent/protocol'
 import { ACTION_INFO } from '../ui/actions'
 import { FlyModel, type ClawPositions } from './FlyModel'
+
+// ── Pantalla con el tablero, delante de la mosca ─────────────────────────────
+const SCREEN_W = 1.5
+const SCREEN_H = 3.0
+const PX = 20 // píxeles por celda en la textura
+
+function drawBoard(canvas: HTMLCanvasElement, frame: Frame | null, flash: number) {
+  const ctx = canvas.getContext('2d')!
+  const W = BOARD_COLS * PX, H = BOARD_ROWS * PX
+  ctx.fillStyle = '#05070c'
+  ctx.fillRect(0, 0, W, H)
+  ctx.strokeStyle = 'rgba(120,160,255,0.08)'
+  ctx.lineWidth = 1
+  for (let c = 1; c < BOARD_COLS; c++) { ctx.beginPath(); ctx.moveTo(c * PX, 0); ctx.lineTo(c * PX, H); ctx.stroke() }
+  for (let r = 1; r < BOARD_ROWS; r++) { ctx.beginPath(); ctx.moveTo(0, r * PX); ctx.lineTo(W, r * PX); ctx.stroke() }
+  if (!frame) return
+  const block = (r: number, c: number, color: string, alpha = 1) => {
+    ctx.globalAlpha = alpha
+    ctx.fillStyle = color
+    ctx.fillRect(c * PX + 1, r * PX + 1, PX - 2, PX - 2)
+    ctx.fillStyle = 'rgba(255,255,255,0.22)'
+    ctx.fillRect(c * PX + 1, r * PX + 1, PX - 2, 3)
+    ctx.globalAlpha = 1
+  }
+  for (let r = 0; r < BOARD_ROWS; r++)
+    for (let c = 0; c < BOARD_COLS; c++) {
+      const v = frame.board[r * BOARD_COLS + c]
+      if (v) block(r, c, PIECE_COLORS[PIECE_KEYS[v - 1]] ?? '#8a8f98')
+    }
+  const pieceColor = PIECE_COLORS[frame.piece] ?? '#fff'
+  for (const [r, c] of frame.ghostCells) block(r, c, pieceColor, 0.22)
+  for (const [r, c] of frame.pieceCells) block(r, c, pieceColor)
+  if (flash > 0) {
+    ctx.fillStyle = `rgba(255, 220, 110, ${0.5 * flash})`
+    ctx.fillRect(0, 0, W, H)
+  }
+}
+
+const BoardScreen = memo(function BoardScreen({ frame, position, rotationY }: { frame: Frame | null; position: THREE.Vector3; rotationY: number }) {
+  const { canvas, texture } = useMemo(() => {
+    const c = document.createElement('canvas')
+    c.width = BOARD_COLS * PX
+    c.height = BOARD_ROWS * PX
+    const t = new THREE.CanvasTexture(c)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.minFilter = THREE.LinearFilter
+    return { canvas: c, texture: t }
+  }, [])
+  const flashT0 = useRef(-1e9)
+  const lastFrame = useRef<Frame | null>(null)
+  const glow = useRef<THREE.PointLight>(null)
+
+  useEffect(() => {
+    lastFrame.current = frame
+    if (frame?.decision?.cleared) flashT0.current = performance.now()
+    drawBoard(canvas, frame, 0)
+    texture.needsUpdate = true
+  }, [frame, canvas, texture])
+
+  // El destello de línea se anima aparte, para no depender de que lleguen fotogramas.
+  useFrame(() => {
+    const t = (performance.now() - flashT0.current) / 500
+    if (t < 1) {
+      drawBoard(canvas, lastFrame.current, 1 - t)
+      texture.needsUpdate = true
+      if (glow.current) glow.current.intensity = 2 + 6 * (1 - t)
+    } else if (glow.current && glow.current.intensity !== 2) {
+      glow.current.intensity = 2
+    }
+  })
+
+  return (
+    <group position={position} rotation-y={rotationY}>
+      {/* marco */}
+      <RoundedBox args={[SCREEN_W + 0.18, SCREEN_H + 0.18, 0.1]} radius={0.05} position={[0, 0, -0.06]} castShadow receiveShadow>
+        <meshPhysicalMaterial color="#1a1d26" roughness={0.45} clearcoat={0.6} clearcoatRoughness={0.3} />
+      </RoundedBox>
+      {/* pantalla */}
+      <mesh>
+        <planeGeometry args={[SCREEN_W, SCREEN_H]} />
+        <meshBasicMaterial map={texture} toneMapped={false} />
+      </mesh>
+      {/* luz de la pantalla sobre la mosca */}
+      <pointLight ref={glow} position={[0, 0.2, 0.9]} intensity={2} color="#7fb4ff" distance={4} decay={2} />
+      {/* pie */}
+      <mesh position={[0, -SCREEN_H / 2 - 0.25, -0.25]} castShadow>
+        <cylinderGeometry args={[0.08, 0.14, 0.5, 16]} />
+        <meshStandardMaterial color="#2a2f3d" roughness={0.6} />
+      </mesh>
+    </group>
+  )
+})
 
 const BUTTON_R = 0.2
 
@@ -78,7 +171,7 @@ function Controller({ claws, pressed }: { claws: ClawPositions; pressed: Action 
   )
 }
 
-export function FlyScene({ action, pressSeq, cleared }: { action: Action | null; pressSeq: number; cleared: number }) {
+export function FlyScene({ action, pressSeq, cleared, frame }: { action: Action | null; pressSeq: number; cleared: number; frame: Frame | null }) {
   const [claws, setClaws] = useState<ClawPositions | null>(null)
   const [pressed, setPressed] = useState<Action | null>(null)
   const sparkUntil = useRef(0)
@@ -89,10 +182,20 @@ export function FlyScene({ action, pressSeq, cleared }: { action: Action | null;
     if (cleared > 0) sparkUntil.current = performance.now() + 800
   }, [cleared, pressSeq])
 
+  // La pantalla va delante de las patas delanteras, de pie sobre la placa, girada un poco hacia la cámara.
+  const screen = useMemo(() => {
+    if (!claws) return null
+    const pts = Object.values(claws)
+    const frontX = Math.max(...pts.map((p) => p.x))
+    const cz = pts.reduce((s, p) => s + p.z, 0) / pts.length
+    const plateTop = Math.min(...pts.map((p) => p.y)) - 0.1
+    return { position: new THREE.Vector3(frontX + 1.45, plateTop + SCREEN_H / 2 + 0.35, cz - 0.55), rotationY: -Math.PI / 2 + 0.7 }
+  }, [claws])
+
   return (
     <Canvas
       shadows
-      camera={{ position: [3.9, 2.4, 4.4], fov: 36 }}
+      camera={{ position: [3.4, 3.0, 6.8], fov: 38 }}
       dpr={[1, 2]}
       gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05, antialias: true }}
     >
@@ -104,13 +207,14 @@ export function FlyScene({ action, pressSeq, cleared }: { action: Action | null;
       <spotLight position={[-2, 5, -5]} intensity={12} angle={0.45} penumbra={0.8} color="#ffffff" target-position={[0, 0, 0]} />
       <FlyModel action={action} pressSeq={pressSeq} cleared={cleared} onReady={setClaws} onTap={onTap} />
       {claws && <Controller claws={claws} pressed={pressed} />}
+      {screen && <BoardScreen frame={frame} position={screen.position} rotationY={screen.rotationY} />}
       <RewardSparkles until={sparkUntil} />
       <mesh rotation-x={-Math.PI / 2} position={[0, -1.75, 0]} receiveShadow>
         <circleGeometry args={[9, 64]} />
         <meshStandardMaterial color="#10131b" roughness={0.9} />
       </mesh>
       <gridHelper args={[18, 36, '#1c2130', '#161a26']} position={[0, -1.745, 0]} />
-      <OrbitControls target={[0, -0.7, 0]} enablePan={false} minDistance={2} maxDistance={10} maxPolarAngle={Math.PI / 2 - 0.05} />
+      <OrbitControls target={[1.0, 0.0, 0]} enablePan={false} minDistance={2} maxDistance={12} maxPolarAngle={Math.PI / 2 - 0.05} />
     </Canvas>
   )
 }
