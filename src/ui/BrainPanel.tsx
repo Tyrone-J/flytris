@@ -5,13 +5,14 @@ const LABELS: Record<ActivityGroup, string> = {
   visual: 'Visual (Tm)',
   KC: 'Kenyon cells',
   MBON: 'MBON (MB output)',
-  PAM: 'PAM (dopamine)',
+  PAM: 'PAM (reward DA)',
+  PPL1: 'PPL1 (punish DA)',
   DN: 'Descending',
   sugar: 'Sugar',
   bitter: 'Bitter',
 }
 
-const HUE: Record<ActivityGroup, number> = { visual: 200, KC: 270, MBON: 300, PAM: 45, DN: 160, sugar: 95, bitter: 0 }
+const HUE: Record<ActivityGroup, number> = { visual: 200, KC: 270, MBON: 300, PAM: 45, PPL1: 20, DN: 160, sugar: 95, bitter: 0 }
 const COLS = 160
 const LABEL_W = 132
 const ROW_H = 18

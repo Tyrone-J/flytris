@@ -15,6 +15,7 @@ type Status =
   | { phase: 'error'; message: string }
 
 const AUTOSAVE_MS = 45_000
+const EMPTY_ACTIVITY = new Uint8Array(0)
 
 export function App() {
   const [controlMode, setControlMode] = useState<ControlMode>('micro')
@@ -72,7 +73,9 @@ export function App() {
           if (m.frame.activity.length > 0) {
             activity.current = m.frame.activity
           }
-          setFrame(m.frame)
+          // La actividad (50 KB por fotograma) no entra en el estado de React: en desarrollo React clona
+          // las props en performance.measure y acababa en "out of memory".
+          setFrame({ ...m.frame, activity: EMPTY_ACTIVITY })
           if (m.frame.controlMode && m.frame.controlMode !== controlMode) {
             setControlMode(m.frame.controlMode)
           }
@@ -258,7 +261,7 @@ export function App() {
             <Stat label="Lines (solo / teacher)" value={`${frame?.linesSolo ?? 0} / ${(frame?.lines ?? 0) - (frame?.linesSolo ?? 0)}`} />
             <Stat label="Pieces" value={frame?.pieces ?? 0} />
             <Stat label="Reward (last piece)" value={d ? d.reward.toFixed(2) : '—'} />
-            <Stat label="Feeling (vs. usual)" value={d ? (d.feeling > 0.05 ? '🍬 sugar ' : d.feeling < -0.05 ? '🤢 bitter ' : '· ') + d.feeling.toFixed(2) : '—'} highlight={d ? (d.feeling > 0.05 ? 'good' : d.feeling < -0.05 ? 'bad' : undefined) : undefined} />
+            <Stat label="Feeling" value={d ? (d.feeling > 0.1 ? '🍬 sugar ' : d.feeling < -0.1 ? '🤢 bitter ' : '· ') + d.feeling.toFixed(2) : '—'} highlight={d ? (d.feeling > 0.1 ? 'good' : d.feeling < -0.1 ? 'bad' : undefined) : undefined} />
           </div>
           <BoardCanvas frame={frame} />
         </section>
@@ -289,8 +292,8 @@ export function App() {
             <p className="about">
               {info.neurons.toLocaleString()} real neurons and {info.connections.toLocaleString()} connections from FlyWire, simulated
               as integrate-and-fire (Shiu et al. 2024). The board is projected onto columnar visual neurons of the medulla
-              (Tm20, Tm4, Tm3); clearing a line stimulates its sugar and dopamine neurons, which modify{' '}
-              {info.plasticSynapses.toLocaleString()} mushroom-body synapses; topping out tastes bitter. Every 100 ms an artificial readout layer
+              (Tm20, Tm4, Tm3); clearing a line stimulates its sugar and reward-dopamine (PAM) neurons, making a hole or topping out its bitter and punishment-dopamine (PPL1) neurons; both modify{' '}
+              {info.plasticSynapses.toLocaleString()} mushroom-body synapses. A normal piece feels like nothing; holes taste bitter, lines taste sweet. Every 100 ms an artificial readout layer
               (the activity of {info.readoutInputs.toLocaleString()} neurons → 7 buttons) turns the brain's spikes into a key press, and learns from the same reward
               (in Placement mode it decides column and rotation once per piece instead). Now and then a "teacher" (classic Tetris player) shows it where the piece should go
               so it sees how a line is cleared and feels it as a reward. The board→eye mapping and the readout are

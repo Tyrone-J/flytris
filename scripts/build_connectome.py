@@ -170,6 +170,7 @@ def main() -> None:
         "sugar": by_type("sugar/water", "cell_sub_class"),
         "bitter": by_type("bitter", "cell_sub_class"),
         "PAM": by_type(r"PAM\d\d"),
+        "PPL1": by_type(r"PPL1\d\d"),  # dopamina de castigo
         "KC": by_type(r"KC.*"),
         "MBON": by_type(r"MBON.*"),
         "DN": ann[ann.super_class == "descending"].idx.to_numpy(),
@@ -186,7 +187,7 @@ def main() -> None:
 
     retina_idx = np.unique([i for g in retinas.values() for ids in g.values() for i in ids])
     inputs = np.unique(np.concatenate([retina_idx, groups["sugar"], groups["bitter"]]))
-    outputs = np.unique(np.concatenate([groups["DN"], groups["MBON"], groups["PAM"], groups["KC"], groups["VPN"]]))
+    outputs = np.unique(np.concatenate([groups["DN"], groups["MBON"], groups["PAM"], groups["PPL1"], groups["KC"], groups["VPN"]]))
     required = np.unique(np.concatenate([inputs, outputs]))
 
     # ── Selección de caminos entrada → salida ───────────────────────────────
@@ -261,7 +262,7 @@ def main() -> None:
     group = np.zeros(n, np.uint8)
     for gi, (name, idxs) in enumerate([("visual", retina_idx), ("KC", groups["KC"]), ("MBON", groups["MBON"]),
                                        ("PAM", groups["PAM"]), ("DN", groups["DN"]), ("sugar", groups["sugar"]),
-                                       ("bitter", groups["bitter"])], start=1):
+                                       ("bitter", groups["bitter"]), ("PPL1", groups["PPL1"])], start=1):
         group[remap[idxs]] = gi
     with open(OUT / "neurons.bin", "wb") as f:
         f.write(b"FLYP")

@@ -11,6 +11,8 @@ export interface ConnectomeIO {
     sugar: number[]
     bitter: number[]
     PAM: number[]
+    /** Dopamina de castigo (PPL1): la contraparte aversiva de las PAM. */
+    PPL1: number[]
     KC: number[]
     MBON: number[]
     DN: number[]

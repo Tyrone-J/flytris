@@ -37,6 +37,8 @@ export interface AgentOptions {
   sugarHz: number
   bitterHz: number
   pamHz: number
+  /** Tasa de las PPL1 (dopamina de castigo) con la sensación mala máxima. */
+  pplHz: number
   dopamineEta: number
   seed: number
   lif?: Partial<LifParams>
@@ -59,6 +61,7 @@ export const DEFAULT_AGENT: AgentOptions = {
   sugarHz: 50,
   bitterHz: 80,
   pamHz: 40,
+  pplHz: 40,
   dopamineEta: 0.02,
   seed: 1,
 }
@@ -69,7 +72,7 @@ export const TOP_OUT_PENALTY = 3
 /** Piezas seguidas que guía el maestro en cada lección. */
 export const LESSON_PIECES = 10
 
-export const ACTIVITY_GROUPS = ['visual', 'KC', 'MBON', 'PAM', 'DN', 'sugar', 'bitter'] as const
+export const ACTIVITY_GROUPS = ['visual', 'KC', 'MBON', 'PAM', 'PPL1', 'DN', 'sugar', 'bitter'] as const
 export type ActivityGroup = (typeof ACTIVITY_GROUPS)[number]
 
 export interface DecisionResult {
@@ -92,7 +95,7 @@ export interface DecisionResult {
   /** true si la pieza se bloqueó en el tablero en esta ventana. */
   locked?: boolean
   reward: number
-  /** Lo que siente la mosca: recompensa menos lo que solía recibir (error de predicción). >0 azúcar, <0 amargo. */
+  /** Lo que siente la mosca al bloquear la pieza: >0,1 azúcar (líneas), <−0,1 amargo (huecos, altura, perder), si no nada. */
   feeling: number
   cleared: number
   gameOver: boolean
@@ -161,7 +164,6 @@ export class FlyAgent {
   private microNewPiece = true
   /** Colocación que haría el maestro con la pieza actual (se calcula una vez por pieza). */
   private shadowPlan: Placement | null = null
-  private pamBaseline = 0
   private episodeReward = 0
   private decisions = 0
   private events = { cleared: 0, locked: false, over: false }
@@ -199,30 +201,40 @@ export class FlyAgent {
       KC: Int32Array.from(io.groups.KC),
       MBON: Int32Array.from(io.groups.MBON),
       PAM: Int32Array.from(io.groups.PAM),
+      PPL1: Int32Array.from(io.groups.PPL1 ?? []),
       DN: Int32Array.from(io.groups.DN),
       sugar: Int32Array.from(io.groups.sugar),
       bitter: Int32Array.from(io.groups.bitter),
     }
   }
 
-  private setSensation(reward: number) {
+  /**
+   * Sensación → neuronas. Buena: azúcar + PAM (dopamina de recompensa). Mala: amargo + PPL1 (dopamina de
+   * castigo). Zona muerta de ±0,1 para que una pieza normal no produzca nada.
+   */
+  private setSensation(feeling: number) {
     const rates = this.net.inputRate
-    const { sugar, bitter, PAM } = this.groupIdx
-    const pos = Math.min(1, Math.max(0, reward))
-    const neg = Math.min(1, Math.max(0, -reward))
+    const { sugar, bitter, PAM, PPL1 } = this.groupIdx
+    const dead = 0.1
+    const pos = Math.min(1, Math.max(0, feeling - dead))
+    const neg = Math.min(1, Math.max(0, -feeling - dead))
     for (const i of sugar) rates[i] = pos * this.opts.sugarHz
     for (const i of PAM) rates[i] = pos * this.opts.pamHz
     for (const i of bitter) rates[i] = neg * this.opts.bitterHz
+    for (const i of PPL1) rates[i] = neg * this.opts.pplHz
   }
 
   /**
    * Convierte la recompensa en sensación. Como la dopamina real, codifica el error de predicción:
    * mejor de lo esperado → azúcar; peor → amargo. Así la mosca no "sufre" en cada pieza normal.
    */
-  private feel(reward: number): number {
-    const feeling = reward - this.rewardMean
-    this.rewardMean += 0.05 * (reward - this.rewardMean)
-    return feeling
+  private feel(reward: number, over: boolean): number {
+    // Sensación directa: una colocación limpia vale 0 y no se siente; un hueco o una torre alta, amargo;
+    // una línea, azúcar; perder, amargo fuerte. (Restar la media hacía que cualquier pieza limpia supiera
+    // a azúcar solo por ser mejor que el promedio.) La media se conserva solo como estadística.
+    const ordinary = over ? reward + TOP_OUT_PENALTY : reward
+    this.rewardMean += 0.05 * (ordinary - this.rewardMean)
+    return Math.max(-3, Math.min(3, reward))
   }
 
   private groupRate(idx: Int32Array): number {
@@ -272,10 +284,9 @@ export class FlyAgent {
     net.resetCounts()
     net.run(opts.windowMs)
 
-    // Dopamina = actividad PAM por encima de su media reciente.
-    const pamRate = this.groupRate(this.groupIdx.PAM)
-    const dopamine = Math.max(-1, Math.min(1, (pamRate - this.pamBaseline) / Math.max(5, this.pamBaseline)))
-    this.pamBaseline += 0.05 * (pamRate - this.pamBaseline)
+    // Dopamina con signo: recompensa (PAM) menos castigo (PPL1). Sin media móvil: una pieza neutra es 0.
+    const valence = this.groupRate(this.groupIdx.PAM) - this.groupRate(this.groupIdx.PPL1)
+    const dopamine = Math.max(-1, Math.min(1, valence / 20))
     if (Math.abs(dopamine) > 0.05) net.applyDopamine(dopamine, opts.dopamineEta)
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -331,7 +342,7 @@ export class FlyAgent {
         if (this.events.over) reward -= TOP_OUT_PENALTY
         this.microReadout.learn(reward)
         if (!this.guided) this.linesSolo += this.events.cleared
-        feeling = this.feel(reward)
+        feeling = this.feel(reward, this.events.over)
         this.pendingReward = feeling
       }
       this.episodeReward += reward
@@ -419,7 +430,7 @@ export class FlyAgent {
       if (this.events.over) reward -= TOP_OUT_PENALTY
       this.macroReadout.learn(reward)
       if (!this.guided) this.linesSolo += this.events.cleared
-      feeling = this.feel(reward)
+      feeling = this.feel(reward, this.events.over)
       this.pendingReward = feeling
       this.plan = null
       this.thinkingLeft = 0

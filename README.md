@@ -22,6 +22,7 @@ npm run dev       # Inicia la aplicación en http://localhost:5173
 | `npx vite-node scripts/diagnose.ts` | Diagnostica la velocidad de disparo del cerebro y la propagación sensorial a neuronas de salida. |
 | `npm run train -- --episodes 20 --hint 40` | Entrena sin interfaz gráfica (modo headless) y compara con una línea base aleatoria. |
 | `python scripts/build_connectome.py --probe` | Prueba en el cerebro completo qué tipos visuales propagan la señal. |
+| `npx vite-node scripts/check-feelings.ts` | Comprueba qué siente la mosca por pieza (azúcar/amargo/nada) y que PAM y PPL1 responden en el sentido correcto. |
 | `npx vite-node scripts/compare-brains.ts --label side --readout all` | Mide cuánta información del tablero llega a la lectura (compara cerebros, tasas, ventanas). |
 
 ---
@@ -71,7 +72,7 @@ Una tecla cada 100 ms                     Teclas hasta llegar al objetivo
 - **Modo Colocación:** el cerebro decide una vez por pieza la columna y el giro (48 opciones) y la mosca pulsa las teclas para llegar ahí. Aprende más rápido porque la recompensa es por decisión.
 - **Lectura de todo el cerebro:** la capa de lectura ve la actividad de las ~48k neuronas no visuales. Con solo DN+MBON+VPN casi no llegaba información del tablero (`scripts/compare-brains.ts`: decodificar qué mitad está más llena pasa del 68% al 94%). El cerebro completo de 138k neuronas **no** aporta más información y es 2,7× más lento, por eso se mantiene el subconjunto de 50k.
 - **Maestro de fondo (solo teclas):** control `🫥 Background`; en cada pulsación la lectura recibe una corrección débil hacia la tecla del maestro, también fuera de las lecciones.
-- **Sensación = error de predicción:** como la dopamina real, la mosca siente azúcar si la pieza salió mejor de lo habitual y amargo si salió peor, no el valor absoluto de la recompensa. Así no sufre en cada pieza normal.
+- **Sensaciones:** una pieza limpia no se siente; una línea sabe a azúcar (neuronas de azúcar + PAM, dopamina de recompensa); un hueco, una torre alta o perder saben a amargo (neuronas de amargo + PPL1, dopamina de castigo). La señal de dopamina que modifica el cuerpo pedunculado es PAM − PPL1, con signo.
 - **Visualización en Vivo (`src/ui/DecisionBars.tsx`):** Barras interactivas con las probabilidades en vivo de los 7 botones físicos con sus símbolos y colores.
 
 ### 2. Modo Turbo de Entrenamiento Rápido (`⚡ Train fast`)

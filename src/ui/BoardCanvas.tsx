@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BOARD_COLS, BOARD_ROWS, PIECE_COLORS, PIECE_KEYS } from '../tetris/engine'
 import type { Frame } from '../agent/protocol'
 
@@ -48,6 +48,8 @@ export function BoardCanvas({ frame }: { frame: Frame | null }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const flash = useRef(0)
   const topOut = useRef(0)
+  // Fuerza un redibujado cuando acaban los destellos, para que no se queden pegados en pausa.
+  const [tick, setTick] = useState(0)
 
   useEffect(() => {
     if (frame?.decision?.cleared) flash.current = performance.now()
@@ -86,7 +88,9 @@ export function BoardCanvas({ frame }: { frame: Frame | null }) {
       ctx.textAlign = 'center'
       ctx.fillText('TOP OUT · bitter', (BOARD_COLS * CELL) / 2, (BOARD_ROWS * CELL) / 2)
     }
-  }, [frame])
+    const remaining = Math.max(700 - sinceOver, 400 - (performance.now() - flash.current))
+    if (remaining > 0) { const id = setTimeout(() => setTick((t) => t + 1), remaining + 20); return () => clearTimeout(id) }
+  }, [frame, tick])
 
   const actionState = getLocomotorAction(frame)
 

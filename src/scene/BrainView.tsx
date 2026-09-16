@@ -1,7 +1,7 @@
 // El cerebro de la mosca en 3D: cada punto es una neurona real de FlyWire en su posición
 // anatómica; se enciende cuando dispara en la simulación.
 
-import { useMemo, useRef, type MutableRefObject } from 'react'
+import { memo, useMemo, useRef, type MutableRefObject } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -13,8 +13,8 @@ export interface NeuronCloud {
   radius: number
 }
 
-export const GROUP_NAMES = ['other', 'visual', 'Kenyon', 'MBON', 'PAM (dopamine)', 'descending', 'sugar', 'bitter']
-const GROUP_COLORS = ['#3d4a66', '#4da3ff', '#a06bff', '#ff5fd6', '#ffcc33', '#3ddc97', '#9be86b', '#ff5252']
+export const GROUP_NAMES = ['other', 'visual', 'Kenyon', 'MBON', 'PAM (reward DA)', 'descending', 'sugar', 'bitter', 'PPL1 (punish DA)']
+const GROUP_COLORS = ['#3d4a66', '#4da3ff', '#a06bff', '#ff5fd6', '#ffcc33', '#3ddc97', '#9be86b', '#ff5252', '#ff8c42']
   .map((c) => new THREE.Color(c))
 
 export async function loadNeurons(): Promise<NeuronCloud> {
@@ -67,7 +67,9 @@ function Cloud({ cloud, activity }: { cloud: NeuronCloud; activity: MutableRefOb
   )
 }
 
-export function BrainView({ cloud, activity }: { cloud: NeuronCloud | null; activity: MutableRefObject<Uint8Array | null> }) {
+// memo: la nube (600 KB de posiciones) no debe volver a renderizarse con cada fotograma; en desarrollo
+// React clona las props para medir rendimiento y acababa en "out of memory".
+export const BrainView = memo(function BrainView({ cloud, activity }: { cloud: NeuronCloud | null; activity: MutableRefObject<Uint8Array | null> }) {
   const r = cloud?.radius ?? 400
   return (
     <Canvas camera={{ position: [0, r * 0.3, -r * 1.55], near: 1, far: r * 20, fov: 40 }} dpr={[1, 2]}>
@@ -76,7 +78,7 @@ export function BrainView({ cloud, activity }: { cloud: NeuronCloud | null; acti
       <OrbitControls autoRotate autoRotateSpeed={0.6} enablePan={false} minDistance={r * 0.6} maxDistance={r * 5} />
     </Canvas>
   )
-}
+})
 
 export function BrainLegend() {
   return (
