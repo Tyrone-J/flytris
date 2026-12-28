@@ -77,7 +77,10 @@ function features(dir: string, samples: Sample[]) {
   const enc = new VisualEncoder(io, { on: ON_HZ, off: 0 })
   const inputs = new Set<number>()
   for (const g of Object.values(io.retinas)) for (const row of g) for (const cell of row) for (const i of cell) inputs.add(i)
-  const idx = READOUT === 'all'
+  // 'raw' = todo el cerebro incluidas las neuronas visuales de entrada
+  const idx = READOUT === 'raw'
+    ? Int32Array.from({ length: data.n }, (_, i) => i)
+    : READOUT === 'all'
     ? Int32Array.from({ length: data.n }, (_, i) => i).filter((i) => !inputs.has(i))
     : Int32Array.from(new Set([...io.groups.DN, ...io.groups.MBON, ...(io.groups.VPN ?? [])]))
   const X: Float32Array[] = []

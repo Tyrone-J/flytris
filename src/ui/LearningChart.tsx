@@ -12,7 +12,7 @@ export function LearningChart({ history, baseline, metric }: { history: EpisodeS
     if (!ctx) return
     const W = ctx.canvas.width, H = ctx.canvas.height, pad = 28
     ctx.clearRect(0, 0, W, H)
-    const ys = history.map((s) => s[metric])
+    const ys = history.filter((s) => !s.drill).map((s) => s[metric])
     const maxY = Math.max(1, baseline * 1.5, ...ys)
     const x = (i: number) => pad + (i / Math.max(1, ys.length - 1)) * (W - pad - 8)
     const y = (v: number) => H - pad + 6 - (v / maxY) * (H - pad - 8)

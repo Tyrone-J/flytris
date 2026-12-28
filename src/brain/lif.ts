@@ -39,11 +39,13 @@ export interface LifParams {
   fPoi: number     // escala de la entrada Poisson (w_syn × f_poi basta para disparar)
   tauTrace: number // ms, trazas pre/post para la elegibilidad
   tauElig: number  // ms, olvido de la elegibilidad
+  /** Entrada regular en vez de Poisson: misma tasa → mismo número de spikes por ventana (menos ruido). */
+  regularInput: boolean
 }
 
 export const SHIU_PARAMS: LifParams = {
   dt: 0.5, v0: -52, vReset: -52, vTh: -45, tauM: 20, tauSyn: 5, tRef: 2.2, delay: 1.8,
-  wSyn: 0.275, fPoi: 250, tauTrace: 20, tauElig: 1000,
+  wSyn: 0.275, fPoi: 250, tauTrace: 20, tauElig: 1000, regularInput: true,
 }
 
 export class LifNetwork {
@@ -55,6 +57,8 @@ export class LifNetwork {
   readonly refr: Float32Array
   /** Tasa Poisson externa por neurona (Hz). */
   readonly inputRate: Float32Array
+  /** Fase acumulada de la entrada regular por neurona. */
+  private readonly inputPhase: Float32Array
   /** Spikes por neurona desde el último resetCounts(). */
   readonly counts: Uint16Array
   /** Pesos efectivos (mV); los plásticos cambian con la dopamina. */
@@ -88,6 +92,7 @@ export class LifNetwork {
     this.g = new Float32Array(n)
     this.refr = new Float32Array(n)
     this.inputRate = new Float32Array(n)
+    this.inputPhase = new Float32Array(n)
     this.counts = new Uint16Array(n)
     this.spiked = new Int32Array(n)
     this.w = new Float32Array(data.nnz)
@@ -126,6 +131,7 @@ export class LifNetwork {
     for (let p = 0; p < edges.length; p++) this.inPlastic[fill[data.targets[edges[p]]]++] = p
     this.traceIdx = Int32Array.from(new Set([...plasticPre, ...plasticPost]))
     this.trace = new Float32Array(n)
+    for (let i = 0; i < n; i++) this.inputPhase[i] = this.rand()
   }
 
   get plasticCount() { return this.plasticEdges.length }
@@ -144,6 +150,8 @@ export class LifNetwork {
   /** Vuelve al reposo sin tocar los pesos aprendidos. */
   resetState() {
     this.v.fill(this.p.v0); this.g.fill(0); this.refr.fill(0); this.ring.fill(0); this.trace.fill(0)
+    // fases desfasadas al azar para que las neuronas de entrada no disparen todas a la vez
+    for (let i = 0; i < this.n; i++) this.inputPhase[i] = this.rand()
   }
 
   step() {
@@ -152,6 +160,8 @@ export class LifNetwork {
     const gDecay = Math.exp(-dt / p.tauSyn)
     const kM = dt / p.tauM
     const poiKick = p.wSyn * p.fPoi
+    const regular = p.regularInput
+    const phase = this.inputPhase
     const probScale = dt / 1000
     const base = this.head * n
     let nSp = 0
@@ -163,7 +173,12 @@ export class LifNetwork {
       if (refr[i] > 0 && rate === 0) { refr[i] -= dt; continue }
       let vi = v[i] + kM * (p.v0 - v[i] + g[i])
       g[i] *= gDecay
-      if (rate > 0 && this.rand() < rate * probScale) vi += poiKick
+      if (rate > 0) {
+        if (regular) {
+          phase[i] += rate * probScale
+          if (phase[i] >= 1) { phase[i] -= 1; vi += poiKick }
+        } else if (this.rand() < rate * probScale) vi += poiKick
+      }
       if (vi > p.vTh) {
         vi = p.vReset
         g[i] = 0

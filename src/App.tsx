@@ -3,9 +3,13 @@ import type { BrainInfo, ControlMode, Frame, Mode, WorkerIn, WorkerOut } from '.
 import { FlyScene } from './scene/FlyScene'
 import { BoardCanvas } from './ui/BoardCanvas'
 import { BrainPanel } from './ui/BrainPanel'
+import { BrainStats } from './ui/BrainStats'
 import { ColumnBars, FlySays } from './ui/DecisionBars'
 import { LearningChart } from './ui/LearningChart'
-import { clearWeights, loadWeights, saveWeights } from './storage'
+import { clearWeights, loadFly, loadWeights, saveFly, saveWeights } from './storage'
+import { DrillMapsPanel } from './ui/DrillMaps'
+import { FliesPanel } from './ui/FliesPanel'
+import { DRILL_MAPS, RANDOM_DRILL } from './agent/drills'
 import { BrainLegend, BrainView, loadNeurons, type NeuronCloud } from './scene/BrainView'
 import { sound } from './sound'
 
@@ -27,12 +31,17 @@ export function App() {
   const [shaping, setShaping] = useState(true)
   const [hint, setHint] = useState(30)
   const [shadow, setShadow] = useState(30)
+  const [drill, setDrill] = useState(40)
+  const [drillMaps, setDrillMaps] = useState<number[]>([RANDOM_DRILL, ...DRILL_MAPS.map((_, i) => i)])
+  const [showMaps, setShowMaps] = useState(false)
+  const [showFlies, setShowFlies] = useState(false)
   const [metric, setMetric] = useState<'pieces' | 'lines' | 'linesSolo'>('pieces')
   const [pace, setPace] = useState(280)
   const [thinkSteps, setThinkSteps] = useState(2)
   const [soundOn, setSoundOn] = useState(sound.isEnabled())
   const [notice, setNotice] = useState('')
   const [cloud, setCloud] = useState<NeuronCloud | null>(null)
+  const [fullscreen, setFullscreen] = useState(false)
   const activity = useRef<Uint8Array | null>(null)
 
   const send = (m: WorkerIn) => worker.current?.postMessage(m)
@@ -61,12 +70,14 @@ export function App() {
           const saved = await loadWeights().catch(() => undefined)
           if (saved) {
             w.postMessage({ type: 'import', weights: saved } satisfies WorkerIn)
-            setNotice(`Loaded what it had learned (${saved.history.length} episodes)`)
+            setNotice(`Loaded what it had learned in this browser (${saved.history.length} episodes) · open 🪰 Flies to load a saved or pretrained fly`)
           }
           // ?mode=watch or ?mode=fast starts by itself
           const auto = new URLSearchParams(location.search).get('mode') ?? new URLSearchParams(location.search).get('modo')
           if (auto === 'watch' || auto === 'ver') w.postMessage({ type: 'mode', mode: 'watch' } satisfies WorkerIn)
           if (auto === 'fast' || auto === 'rapido') w.postMessage({ type: 'mode', mode: 'fast' } satisfies WorkerIn)
+          // ?fs=1 abre directamente la disposición de pantalla completa
+          if (new URLSearchParams(location.search).get('fs') === '1') setFullscreen(true)
           break
         }
         case 'frame':
@@ -100,8 +111,16 @@ export function App() {
           }
           break
         case 'weights':
-          await saveWeights(m.weights)
-          setNotice(`Saved · ${new Date().toLocaleTimeString()}`)
+          if (m.saveAs) {
+            await saveFly(m.saveAs, m.weights)
+            setNotice(`Fly "${m.saveAs}" saved`)
+          } else {
+            await saveWeights(m.weights)
+            setNotice(`Saved · ${new Date().toLocaleTimeString()}`)
+          }
+          break
+        case 'notice':
+          setNotice(m.message)
           break
         case 'error':
           setStatus({ phase: 'error', message: m.message })
@@ -112,6 +131,24 @@ export function App() {
     loadNeurons().then(setCloud).catch((e) => setNotice(String(e)))
     return () => w.terminate()
   }, [])
+
+  // Pantalla completa: clase CSS + API del navegador (si la hay). Esc o el botón ✕ salen.
+  const enterFullscreen = () => {
+    setFullscreen(true)
+    document.documentElement.requestFullscreen?.().catch(() => {})
+  }
+  const exitFullscreen = () => {
+    setFullscreen(false)
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
+  }
+  useEffect(() => {
+    if (!fullscreen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') exitFullscreen() }
+    const onChange = () => { if (!document.fullscreenElement) setFullscreen(false) }
+    window.addEventListener('keydown', onKey)
+    document.addEventListener('fullscreenchange', onChange)
+    return () => { window.removeEventListener('keydown', onKey); document.removeEventListener('fullscreenchange', onChange) }
+  }, [fullscreen])
 
   const mode: Mode = frame?.mode ?? 'pause'
   useEffect(() => {
@@ -126,7 +163,17 @@ export function App() {
   const ready = status.phase === 'ready'
 
   return (
-    <div className="app">
+    <div className={`app ${fullscreen ? 'fs' : ''}`}>
+      {fullscreen && (
+        <div className="fs-bar">
+          <button className={mode === 'watch' ? 'on' : ''} disabled={!ready} onClick={() => setMode('watch')}>▶</button>
+          <button className={mode === 'fast' ? 'on' : ''} disabled={!ready} onClick={() => setMode('fast')}>⚡</button>
+          <button className={mode === 'pause' ? 'on' : ''} disabled={!ready} onClick={() => setMode('pause')}>⏸</button>
+          <button disabled={!ready} onClick={() => send({ type: 'restart', map: 'same' })} title="Restart the current game / map">↺</button>
+          <button disabled={!ready} onClick={() => setShowMaps(true)} title="Training maps">🗺️</button>
+          <button onClick={exitFullscreen} title="Exit fullscreen (Esc)">✕ Exit</button>
+        </div>
+      )}
       <header>
         <div>
           <h1>Flytris</h1>
@@ -176,6 +223,14 @@ export function App() {
             <input type="range" min={0} max={100} value={hint} onChange={(e) => { const v = Number(e.target.value); setHint(v); send({ type: 'hint', rate: v / 100 }) }} />
             {hint}%
           </label>
+          <label className="toggle" title="Drills: share of games that start with an almost-full board where one or two pieces clear a line. Reward arrives every few pieces instead of every thirty.">
+            🏋️ Drills
+            <input type="range" min={0} max={100} value={drill} onChange={(e) => { const v = Number(e.target.value); setDrill(v); send({ type: 'drill', rate: v / 100 }) }} />
+            {drill}%
+          </label>
+          <button onClick={() => setShowMaps(true)} title="Choose the training maps (gray blocks) the fly practices on, or start one now">🗺️ Training maps ({drillMaps.length})</button>
+          <button disabled={!ready} onClick={() => send({ type: 'restart', map: 'same' })} title="Restart the current game (same training map if it was one). Does not count in the learning chart.">↺ Restart map</button>
+          <button disabled={!ready} onClick={() => setShowFlies(true)} title="Save the current fly with a name, or load a saved / pretrained fly">🪰 Flies</button>
           {controlMode === 'micro' && (
             <label className="toggle" title="Background teacher (free keys only): on every key press the fly gets a weak nudge toward the key a classic player would press, even outside lessons. Speeds up learning a lot; 0% = pure reward learning.">
               🫥 Background
@@ -183,7 +238,7 @@ export function App() {
               {shadow}%
             </label>
           )}
-          <label className="toggle" title="Movement pace and delay between decisions in Watch mode">
+          <label className="toggle" title="Base pace in Watch mode. The fly is not metronomic: it pauses to think when a new piece appears, hesitates when unsure of a key, rests after dropping and celebrates a line.">
             ⏱ Pace
             <input
               type="range"
@@ -215,6 +270,7 @@ export function App() {
             {soundOn ? '🔊 Audio' : '🔇 Muted'}
           </button>
           <button disabled={!ready} onClick={() => send({ type: 'export' })}>💾 Save</button>
+          <button onClick={enterFullscreen} title="Fullscreen: big 3D fly, board on the right, live brain below it">⛶ Fullscreen</button>
           <button
             className="danger-btn"
             disabled={!ready}
@@ -233,6 +289,38 @@ export function App() {
           {notice && <span className="notice">{notice}</span>}
         </div>
       </header>
+
+      {showMaps && (
+        <DrillMapsPanel
+          enabled={drillMaps}
+          onChange={(maps) => { setDrillMaps(maps); send({ type: 'drill', rate: drill / 100, maps }) }}
+          onPlay={(i) => { send({ type: 'restart', map: i }); setShowMaps(false); if (mode === 'pause') setMode('watch') }}
+          onClose={() => setShowMaps(false)}
+        />
+      )}
+      {showFlies && (
+        <FliesPanel
+          currentMode={controlMode}
+          currentEpisode={frame?.episode ?? 0}
+          onSaveAs={(name) => send({ type: 'saveAs', name })}
+          onLoadSaved={async (name) => {
+            const rec = await loadFly(name).catch(() => undefined)
+            if (!rec) { setNotice(`Could not load "${name}"`); return }
+            await clearWeights().catch(() => {})
+            lastSavedEpisode.current = 0
+            send({ type: 'import', weights: rec.weights })
+            setNotice(`Fly "${name}" loaded (${rec.mode === 'macro' ? 'Placement' : 'Free keys'})`)
+            setShowFlies(false)
+          }}
+          onLoadPretrained={async (file) => {
+            await clearWeights().catch(() => {})
+            lastSavedEpisode.current = 0
+            send({ type: 'loadPretrained', file })
+            setShowFlies(false)
+          }}
+          onClose={() => setShowFlies(false)}
+        />
+      )}
 
       {status.phase === 'loading' && (
         <div className="loading">
@@ -263,7 +351,7 @@ export function App() {
             <Stat label="Reward (last piece)" value={d ? d.reward.toFixed(2) : '—'} />
             <Stat label="Feeling" value={d ? (d.feeling > 0.1 ? '🍬 sugar ' : d.feeling < -0.1 ? '🤢 bitter ' : '· ') + d.feeling.toFixed(2) : '—'} highlight={d ? (d.feeling > 0.1 ? 'good' : d.feeling < -0.1 ? 'bad' : undefined) : undefined} />
           </div>
-          <BoardCanvas frame={frame} />
+          <BoardCanvas frame={frame} cell={fullscreen ? 48 : 32} />
         </section>
 
         <section className="brain-panel panel">
@@ -274,6 +362,7 @@ export function App() {
           <div className="brain-3d">
             <BrainView cloud={cloud} activity={activity} />
           </div>
+          <BrainStats decision={d} />
           <BrainLegend />
           <BrainPanel decision={d} />
         </section>

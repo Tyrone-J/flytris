@@ -251,6 +251,36 @@ def main() -> None:
         "rootIds": [str(x) for x in comp.index.to_numpy()[keep]],
         "cellTypes": ann.set_index("idx").cell_type.reindex(keep).fillna("").tolist(),
     }
+    # Campos receptivos de 1 salto: para cada neurona del subconjunto que no es de entrada, de qué celdas
+    # del tablero recibe sinapsis directas (a través de las neuronas visuales de entrada). Si sus entradas
+    # se concentran en un vecindario de 3×3 celdas, se le asigna esa celda: la lectura convolucional puede
+    # así ver la actividad procesada del lóbulo óptico como un mapa retinotópico, no solo la retina.
+    cell_of = {}
+    for grid in retinas.values():
+        for (r, c), ids in grid.items():
+            for i in ids:
+                cell_of[int(i)] = (r, c)
+    pre_all = con.Presynaptic_Index.to_numpy()
+    post_all = con.Postsynaptic_Index.to_numpy()
+    w_syn = con.Connectivity.to_numpy()
+    in_set = np.fromiter(cell_of.keys(), dtype=np.int64)
+    m = np.isin(pre_all, in_set) & (remap[post_all] >= 0) & ~np.isin(post_all, in_set)
+    rf_idx, rf_row, rf_col = [], [], []
+    df = pd.DataFrame({"post": post_all[m], "pre": pre_all[m], "w": w_syn[m]})
+    df["r"] = [cell_of[int(x)][0] for x in df.pre]
+    df["c"] = [cell_of[int(x)][1] for x in df.pre]
+    for post, g in df.groupby("post"):
+        tot = g.w.sum()
+        if tot < 3:
+            continue
+        r0 = (g.r * g.w).sum() / tot
+        c0 = (g.c * g.w).sum() / tot
+        near = g.w[(abs(g.r - r0) <= 1.5) & (abs(g.c - c0) <= 1.5)].sum()
+        if near / tot >= 0.6:
+            rf_idx.append(int(remap[post])); rf_row.append(int(round(r0))); rf_col.append(int(round(c0)))
+    io["rf"] = {"idx": rf_idx, "row": rf_row, "col": rf_col}
+    print(f"Campos receptivos retinotópicos (1 salto): {len(rf_idx)} neuronas")
+
     (OUT / "io.json").write_text(json.dumps(io))
 
     # Posiciones 3D (µm) y grupo de cada neurona, para dibujar el cerebro en vivo.

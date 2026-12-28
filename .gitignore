@@ -146,3 +146,6 @@ public/fly/
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# Pesos preentrenados (25 MB cada uno; se regeneran con scripts/imitate.ts)
+public/weights/

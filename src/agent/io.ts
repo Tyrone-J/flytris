@@ -24,6 +24,8 @@ export interface ConnectomeIO {
     MDN: number[]
   }
   retinas: Record<'board_left' | 'board_right' | 'piece_left' | 'piece_right' | 'ghost_left' | 'ghost_right', Grid>
+  /** Neuronas no visuales con campo receptivo retinotópico (celda del tablero de la que reciben sinapsis directas). */
+  rf?: { idx: number[]; row: number[]; col: number[] }
   rootIds: string[]
   cellTypes: string[]
 }

@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { BOARD_COLS, BOARD_ROWS, PIECE_COLORS, PIECE_KEYS } from '../tetris/engine'
 import type { Frame } from '../agent/protocol'
 
-const CELL = 32
+const DEFAULT_CELL = 32
 
 function colorOf(v: number) {
   return PIECE_COLORS[PIECE_KEYS[v - 1]] ?? '#8a8f98'
 }
 
-function block(ctx: CanvasRenderingContext2D, r: number, c: number, color: string) {
+function block(ctx: CanvasRenderingContext2D, r: number, c: number, color: string, CELL: number) {
   const x = c * CELL, y = r * CELL
   ctx.fillStyle = color
   ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2)
@@ -44,7 +44,8 @@ function getLocomotorAction(frame: Frame | null): string {
   }
 }
 
-export function BoardCanvas({ frame }: { frame: Frame | null }) {
+export function BoardCanvas({ frame, cell = DEFAULT_CELL }: { frame: Frame | null; cell?: number }) {
+  const CELL = cell
   const ref = useRef<HTMLCanvasElement>(null)
   const flash = useRef(0)
   const topOut = useRef(0)
@@ -66,13 +67,13 @@ export function BoardCanvas({ frame }: { frame: Frame | null }) {
     for (let r = 0; r < BOARD_ROWS; r++)
       for (let c = 0; c < BOARD_COLS; c++) {
         const v = frame.board[r * BOARD_COLS + c]
-        if (v) block(ctx, r, c, colorOf(v))
+        if (v) block(ctx, r, c, colorOf(v), CELL)
       }
     const pieceColor = PIECE_COLORS[frame.piece] ?? '#fff'
     ctx.globalAlpha = 0.25
-    for (const [r, c] of frame.ghostCells) block(ctx, r, c, pieceColor)
+    for (const [r, c] of frame.ghostCells) block(ctx, r, c, pieceColor, CELL)
     ctx.globalAlpha = 1
-    for (const [r, c] of frame.pieceCells) block(ctx, r, c, pieceColor)
+    for (const [r, c] of frame.pieceCells) block(ctx, r, c, pieceColor, CELL)
     const since = performance.now() - flash.current
     if (since < 400) {
       ctx.fillStyle = `rgba(255, 214, 102, ${0.35 * (1 - since / 400)})`
@@ -90,7 +91,7 @@ export function BoardCanvas({ frame }: { frame: Frame | null }) {
     }
     const remaining = Math.max(700 - sinceOver, 400 - (performance.now() - flash.current))
     if (remaining > 0) { const id = setTimeout(() => setTick((t) => t + 1), remaining + 20); return () => clearTimeout(id) }
-  }, [frame, tick])
+  }, [frame, tick, CELL])
 
   const actionState = getLocomotorAction(frame)
 

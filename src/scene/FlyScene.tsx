@@ -82,12 +82,13 @@ const BoardScreen = memo(function BoardScreen({ frame, position, rotationY }: { 
     <group position={position} rotation-y={rotationY}>
       {/* marco */}
       <RoundedBox args={[SCREEN_W + 0.18, SCREEN_H + 0.18, 0.1]} radius={0.05} position={[0, 0, -0.06]} castShadow receiveShadow>
-        <meshPhysicalMaterial color="#1a1d26" roughness={0.45} clearcoat={0.6} clearcoatRoughness={0.3} />
+        <meshPhysicalMaterial color="#1a1d26" roughness={0.45} clearcoat={0.6} clearcoatRoughness={0.3} fog={false} />
       </RoundedBox>
       {/* pantalla */}
       <mesh>
         <planeGeometry args={[SCREEN_W, SCREEN_H]} />
-        <meshBasicMaterial map={texture} toneMapped={false} />
+        {/* fog={false}: si no, al alejar la cámara la niebla oscurece el tablero */}
+        <meshBasicMaterial map={texture} toneMapped={false} fog={false} />
       </mesh>
       {/* luz de la pantalla sobre la mosca */}
       <pointLight ref={glow} position={[0, 0.2, 0.9]} intensity={2} color="#7fb4ff" distance={4} decay={2} />
@@ -200,7 +201,7 @@ export function FlyScene({ action, pressSeq, cleared, frame }: { action: Action 
       gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05, antialias: true }}
     >
       <color attach="background" args={['#0b0d13']} />
-      <fog attach="fog" args={['#0b0d13', 9, 16]} />
+      <fog attach="fog" args={['#0b0d13', 16, 30]} />
       <hemisphereLight args={['#c9d6ff', '#20160f', 0.35]} />
       <directionalLight position={[4, 6, 3]} intensity={2.4} color="#ffe7cc" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0005} />
       <directionalLight position={[-4, 2, -2]} intensity={0.7} color="#6f9dff" />

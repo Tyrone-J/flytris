@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { parseBrainBin } from '../brain/lif'
+import { deserializeReadout } from './readout'
 import { FlyAgent, type DecisionResult } from './agent'
 import { randomBaseline } from './baseline'
 import type { ConnectomeIO } from './io'
@@ -62,6 +63,7 @@ function makeFrame(): Frame {
     lines: e.lines,
     linesSolo: a.linesSolo,
     pieces: e.piecesPlaced,
+    drillName: a.drillName,
     activity: mode === 'fast' ? new Uint8Array(0) : Uint8Array.from(a.net.counts, (c) => Math.min(255, c)),
     history: a.history.slice(-400),
     decisionsPerSecond: dps,
@@ -76,6 +78,8 @@ function decideOnce() {
 }
 
 let watchPaceMs = 280
+/** true cuando la pieza anterior acaba de bloquearse: la siguiente decisión es una pieza nueva. */
+let afterLock = true
 let userThinkSteps = 2
 let userDropSteps = 1
 
@@ -84,9 +88,23 @@ function loop() {
   if (!agent || mode === 'pause') return
   if (mode === 'watch') {
     const t0 = performance.now()
+    const newPiece = afterLock
     decideOnce()
     post({ type: 'frame', frame: makeFrame() })
-    const wait = watchPaceMs - (performance.now() - t0)
+    // Ritmo natural: el ritmo base (Pace) se estira cuando la mosca está poco segura de la tecla,
+    // hay una pausa de "pensar" al aparecer una pieza nueva y otra tras soltarla, y todo varía un poco al azar.
+    let wait = watchPaceMs
+    const d = last
+    if (d) {
+      const conf = Math.max(0, Math.min(1, d.confidence))
+      wait *= 0.7 + 1.0 * (1 - conf)
+      if (newPiece || d.thought) wait += watchPaceMs * 1.5
+      if (d.locked) wait += watchPaceMs * 0.8
+      if (d.cleared > 0) wait += 500
+      afterLock = !!d.locked || d.gameOver
+    }
+    wait *= 0.75 + 0.5 * Math.random()
+    wait -= performance.now() - t0
     timer = setTimeout(loop, Math.max(0, wait))
   } else {
     const t0 = performance.now()
@@ -130,6 +148,17 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           dropSteps: userDropSteps,
           ...msg.options,
         })
+        // Pesos preentrenados por imitación (scripts/imitate.ts), si existen. Lo guardado en el navegador
+        // llega después desde la UI y tiene prioridad.
+        for (const m of ['micro', 'macro'] as const) {
+          try {
+            const r = await fetch(`${base}weights/${m}.bin`)
+            if (r.ok) {
+              const ok = agent.importReadout(deserializeReadout(await r.arrayBuffer()))
+              console.info(`pretrained ${m} readout: ${ok ? 'loaded' : 'shape mismatch, ignored'}`)
+            }
+          } catch { /* sin pesos preentrenados */ }
+        }
         const baseline = randomBaseline(30, agent.opts.windowMs, agent.opts.gravityMs)
         post({
           type: 'ready',
@@ -163,6 +192,12 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       case 'shadow':
         if (agent) agent.opts.shadowTeacher = msg.strength
         break
+      case 'drill':
+        if (agent) {
+          agent.opts.drillRate = msg.rate
+          if (msg.maps) agent.opts.drillMaps = msg.maps
+        }
+        break
       case 'speed':
         watchPaceMs = msg.paceMs
         userThinkSteps = msg.thinkSteps
@@ -184,6 +219,30 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       case 'reset':
         if (agent) {
           agent.resetBrain()
+          post({ type: 'frame', frame: makeFrame() })
+        }
+        break
+      case 'loadPretrained': {
+        if (!agent) break
+        const m = agent.opts.controlMode ?? 'micro'
+        const file = msg.file ?? `${m}.bin`
+        const r = await fetch(`${import.meta.env.BASE_URL}weights/${file}`)
+        if (!r.ok) { post({ type: 'notice', message: `No pretrained weights file ${file} (run scripts/imitate.ts --mode ${m})` }); break }
+        const w = deserializeReadout(await r.arrayBuffer())
+        const ok = agent.importReadout(w)
+        const target = w.nOut === agent.macroReadout.nOut ? 'Placement' : 'Free keys'
+        post({ type: 'notice', message: ok ? `Pretrained ${file} loaded into ${target} mode` : `${file} does not match this brain` })
+        post({ type: 'frame', frame: makeFrame() })
+        break
+      }
+      case 'saveAs':
+        if (agent) post({ type: 'weights', weights: agent.exportWeights(), saveAs: msg.name })
+        break
+      case 'restart':
+        if (agent) {
+          agent.restartEpisode(msg.map)
+          last = null
+          afterLock = true
           post({ type: 'frame', frame: makeFrame() })
         }
         break

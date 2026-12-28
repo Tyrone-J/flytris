@@ -139,6 +139,27 @@ main {
 .chart { width: 100%; height: auto; }
 .about { font-size: 12px; line-height: 1.5; color: var(--muted); margin: 8px 0 0; }
 
+/* ── Pantalla completa: mosca 3D a la izquierda; tablero arriba a la derecha; cerebro debajo ── */
+.fs-bar { position: fixed; top: 18px; left: 18px; z-index: 60; display: flex; gap: 6px; }
+.fs-bar button { background: rgba(13, 15, 20, 0.85); backdrop-filter: blur(6px); }
+.app.fs header, .app.fs .learning, .app.fs .legend, .app.fs .brain, .app.fs .brain-panel .row, .app.fs .stats > :not(.fly-says) { display: none; }
+.app.fs main {
+  position: fixed; inset: 0; z-index: 50; margin: 0; padding: 10px; gap: 10px; background: var(--bg);
+  grid-template-columns: minmax(0, 1fr) clamp(430px, 37vw, 640px);
+  grid-template-rows: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-areas: 'scene game' 'scene brain';
+}
+.app.fs .panel { padding: 6px; }
+.app.fs .brain-stats { display: grid; }
+.app.fs .brain-3d { flex: 1; height: auto; min-height: 0; margin: 0 0 6px; }
+.app.fs .scene { height: auto; min-height: 0; }
+.app.fs .game { flex-direction: column; align-items: center; min-height: 0; overflow: hidden; gap: 8px; }
+.app.fs .stats { flex: none; width: 100%; }
+.app.fs .board-container { flex: 1 1 auto; min-height: 0; height: auto; width: auto; aspect-ratio: 1 / 2; max-width: 100%; }
+.app.fs .game .fly-says { margin-bottom: 0; }
+.app.fs .brain-panel { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.app.fs .brain-3d { flex: 1; height: auto; min-height: 0; margin: 0; }
+
 @media (max-width: 960px) {
   main { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'scene' 'game' 'brain' 'learning'; }
   .scene { height: 460px; }
@@ -147,3 +168,31 @@ main {
   .game { flex-direction: column; align-items: center; }
   .stats { width: 100%; }
 }
+
+/* ── Galería de mapas de entrenamiento y selector de moscas ── */
+.modal-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.modal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; width: min(900px, 100%); max-height: 90vh; overflow: auto; }
+.map-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.map-card { display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #0d1016; cursor: pointer; font-size: 12px; color: var(--muted); text-align: center; }
+.map-card.on { border-color: var(--accent); color: var(--text); }
+.map-card input { align-self: flex-start; }
+.map-preview { border: 1px solid var(--line); border-radius: 4px; }
+.fly-list { display: flex; flex-direction: column; gap: 6px; }
+.fly-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; padding: 8px 10px; background: #0d1016; border-radius: 6px; font-size: 13px; }
+.fly-row .meta { color: var(--muted); font-size: 11px; }
+.fly-row.current { border: 1px solid var(--accent); }
+
+/* ── Actividad neuronal compacta (solo en pantalla completa, bajo el cerebro 3D) ── */
+.brain-stats {
+  display: none; grid-template-columns: 1fr 1fr; gap: 3px 14px; flex: none;
+  padding: 6px 10px; background: rgba(13, 16, 22, 0.9); border: 1px solid var(--line); border-radius: 8px;
+}
+.bs-row { display: grid; grid-template-columns: 9px minmax(0, 1fr) 70px 28px; gap: 7px; align-items: center; font-size: 11px; color: var(--muted); line-height: 16px; }
+.bs-row i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.bs-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.bs-track { height: 6px; background: #1a1f2b; border-radius: 3px; overflow: hidden; }
+.bs-fill { display: block; height: 100%; border-radius: 3px; transition: width 120ms linear; opacity: 0.9; }
+.bs-hz { text-align: right; font-variant-numeric: tabular-nums; font-size: 10px; }
+.app.fs .board-hud { font-size: 8px; padding: 3px 5px; }
+.map-card .play-btn { padding: 4px 10px; font-size: 12px; }
+.modal-backdrop { z-index: 90; }

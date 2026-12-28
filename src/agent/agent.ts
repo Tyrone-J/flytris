@@ -15,8 +15,9 @@ import { LifNetwork, type BrainData, type LifParams } from '../brain/lif'
 import { VisualEncoder } from './encoder'
 import type { ConnectomeIO } from './io'
 import type { ControlMode, SavedWeights } from './protocol'
-import { Readout, type ReadoutParams } from './readout'
+import { Readout, type MapShape, type ReadoutParams, type ReadoutWeights } from './readout'
 import { N_PLACEMENTS, bestPlacement, listPlacements, placementIndex, teacherAction, type Placement } from './planner'
+import { DRILL_MAPS, RANDOM_DRILL, applyDrill, randomDrill, type DrillMap } from './drills'
 
 export interface AgentOptions {
   windowMs: number
@@ -30,6 +31,22 @@ export interface AgentOptions {
    * corrección débil hacia la tecla que pulsaría el maestro. 0 = apagado, 1 = tan fuerte como una lección.
    */
   shadowTeacher: number
+  /**
+   * Ejercicios: fracción de partidas que empiezan con un tablero casi lleno donde una o dos piezas
+   * limpian una línea. La recompensa llega cada pocas piezas en vez de cada treinta.
+   */
+  drillRate: number
+  /** Mapas de entrenamiento habilitados (índices de DRILL_MAPS; RANDOM_DRILL = mapa aleatorio). */
+  drillMaps: number[]
+  /** Modo teclas: tras este número de pulsaciones sobre la misma pieza se suelta sola (evita dudar sin fin). */
+  maxKeysPerPiece: number
+  /** Aprendizaje en vivo de la lectura (refuerzo e imitación). Se apaga para recoger datos o evaluar. */
+  learnOnline: boolean
+  /**
+   * Si la lectura ve también las neuronas visuales de entrada (Tm de la médula). Sin ellas, la forma de la
+   * pieza casi no se decodifica aguas abajo (scripts/compare-brains.ts) y la mosca no puede jugar.
+   */
+  readInputs: boolean
   /** Pasos de deliberación/pensamiento al aparecer una nueva pieza antes de moverse. */
   thinkingSteps?: number
   /** Pasos de pausa de puntería al alinearse con la columna objetivo antes del hardDrop. */
@@ -53,6 +70,11 @@ export const DEFAULT_AGENT: AgentOptions = {
   shaping: true,
   hintRate: 0.3,
   shadowTeacher: 0.3,
+  drillRate: 0.4,
+  drillMaps: [RANDOM_DRILL, ...DRILL_MAPS.map((_, i) => i)],
+  maxKeysPerPiece: 24,
+  learnOnline: true,
+  readInputs: true,
   thinkingSteps: 2,
   dropSteps: 1,
   instantPlacement: false,
@@ -67,6 +89,11 @@ export const DEFAULT_AGENT: AgentOptions = {
 }
 
 export const LINE_REWARD = [0, 1, 3, 5, 8]
+/** Decaimiento por ventana de la traza de spikes que ve la lectura (0 = sin memoria). */
+export const TRACE_DECAY = 0.5
+/** log(1 + 30 spikes): normaliza el mapa retinotópico a ~[0, 1]. */
+const MAP_SCALE = Math.log1p(30)
+const ALL_KEYS = new Uint8Array(ACTIONS.length).fill(1)
 /** Sensación mala al hacer top-out (perder): llega al cerebro como amargo en la siguiente ventana. */
 export const TOP_OUT_PENALTY = 3
 /** Piezas seguidas que guía el maestro en cada lección. */
@@ -114,6 +141,8 @@ export interface EpisodeStats {
   pieces: number
   decisions: number
   reward: number
+  /** true si la partida empezó como ejercicio (tablero preparado). */
+  drill?: boolean
 }
 
 export function boardFeatures(board: Uint8Array) {
@@ -148,7 +177,20 @@ export class FlyAgent {
   private readonly encoder: VisualEncoder
   private readonly featureIdx: Int32Array
   private readonly features: Float32Array
+  /** Memoria corta: spikes recientes con decaimiento, para que la lectura sepa qué acaba de pasar. */
+  private readonly featTrace: Float32Array
   private readonly valid = new Uint8Array(N_PLACEMENTS)
+  private isDrill = false
+  /** Nombre del mapa de entrenamiento de la partida actual (null si es una partida normal). */
+  drillName: string | null = null
+  private currentMap: DrillMap | null = null
+  /** Grabador para el entrenamiento offline: (entrada normalizada, etiqueta del maestro, máscara válida). */
+  recorder: ((x: Float32Array, target: number, valid: Uint8Array, scores: Float32Array | null, map: Float32Array) => void) | null = null
+  /** Mapa retinotópico para la rama convolucional: canales tablero, pieza, sombra y lóbulo óptico (campos receptivos). */
+  readonly mapShape: MapShape = { C: 4, H: BOARD_ROWS, W: BOARD_COLS }
+  readonly map: Float32Array
+  private readonly mapCells: Int32Array[][] // [canal][celda] → neuronas
+  private readonly mapTrace: Float32Array
   private readonly groupIdx: Record<ActivityGroup, Int32Array>
   private plan: Placement | null = null
   private thinkingLeft = 0
@@ -162,6 +204,7 @@ export class FlyAgent {
   /** Media móvil de la recompensa por pieza: la "expectativa" con la que se compara cada resultado. */
   private rewardMean = 0
   private microNewPiece = true
+  private microKeys = 0
   /** Colocación que haría el maestro con la pieza actual (se calcula una vez por pieza). */
   private shadowPlan: Placement | null = null
   private episodeReward = 0
@@ -189,10 +232,24 @@ export class FlyAgent {
     // decodificar qué mitad del tablero está más llena).
     const inputs = new Set<number>()
     for (const g of Object.values(io.retinas)) for (const row of g) for (const cell of row) for (const i of cell) inputs.add(i)
-    this.featureIdx = Int32Array.from({ length: data.n }, (_, i) => i).filter((i) => !inputs.has(i))
+    this.featureIdx = this.opts.readInputs
+      ? Int32Array.from({ length: data.n }, (_, i) => i)
+      : Int32Array.from({ length: data.n }, (_, i) => i).filter((i) => !inputs.has(i))
     this.features = new Float32Array(this.featureIdx.length)
-    this.microReadout = new Readout(this.featureIdx.length, ACTIONS.length, this.opts.readout, rng)
-    this.macroReadout = new Readout(this.featureIdx.length, N_PLACEMENTS, this.opts.readout, rng)
+    this.featTrace = new Float32Array(this.featureIdx.length)
+    // Mapa retinotópico: canales 0-2 = retina (ambos ojos), canal 3 = neuronas con campo receptivo conocido.
+    const { C, H, W } = this.mapShape
+    this.map = new Float32Array(C * H * W)
+    this.mapTrace = new Float32Array(data.n)
+    const cells: number[][][] = Array.from({ length: C }, () => Array.from({ length: H * W }, () => []))
+    const R = io.retinas
+    const pairs: [number, (typeof R)[keyof typeof R][]][] = [[0, [R.board_left, R.board_right]], [1, [R.piece_left, R.piece_right]], [2, [R.ghost_left, R.ghost_right]]]
+    for (const [ch, grids] of pairs) for (const g of grids) for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) cells[ch][r * W + c].push(...g[r][c])
+    if (io.rf) for (let k = 0; k < io.rf.idx.length; k++) cells[3][io.rf.row[k] * W + io.rf.col[k]].push(io.rf.idx[k])
+    this.mapCells = cells.map((ch) => ch.map((list) => Int32Array.from(list)))
+
+    this.microReadout = new Readout(this.featureIdx.length, ACTIONS.length, this.opts.readout, rng, this.mapShape)
+    this.macroReadout = new Readout(this.featureIdx.length, N_PLACEMENTS, this.opts.readout, rng, this.mapShape)
 
     const visual = new Set<number>()
     for (const g of Object.values(io.retinas)) for (const row of g) for (const cell of row) for (const i of cell) visual.add(i)
@@ -237,6 +294,35 @@ export class FlyAgent {
     return Math.max(-3, Math.min(3, reward))
   }
 
+  /** Entrada de la lectura: log(1 + traza de spikes) normalizada a norma 1. */
+  private computeFeatures() {
+    const f = this.features, tr = this.featTrace, counts = this.net.counts, idx = this.featureIdx
+    let norm = 0
+    for (let j = 0; j < f.length; j++) {
+      tr[j] = tr[j] * TRACE_DECAY + counts[idx[j]]
+      f[j] = tr[j] > 0.05 ? Math.log1p(tr[j]) : 0
+      norm += f[j] * f[j]
+    }
+    norm = Math.sqrt(norm) || 1
+    for (let j = 0; j < f.length; j++) f[j] /= norm
+
+    // Mapa retinotópico: media de log(1 + traza) de las neuronas de cada celda, escalada a ~[0, 1].
+    const mt = this.mapTrace, map = this.map, cells = this.mapCells
+    const { C, H, W } = this.mapShape
+    for (let ch = 0; ch < C; ch++) {
+      for (let cell = 0; cell < H * W; cell++) {
+        const list = cells[ch][cell]
+        let s = 0
+        for (let q = 0; q < list.length; q++) {
+          const i = list[q]
+          mt[i] = mt[i] * TRACE_DECAY + counts[i]
+          s += Math.log1p(mt[i])
+        }
+        map[ch * H * W + cell] = list.length ? s / (list.length * MAP_SCALE) : 0
+      }
+    }
+  }
+
   private groupRate(idx: Int32Array): number {
     return idx.length ? (this.net.countGroup(idx) / idx.length) * (1000 / this.opts.windowMs) : 0
   }
@@ -244,11 +330,7 @@ export class FlyAgent {
   /** Elige dónde va la pieza actual a partir de la actividad del cerebro (o del maestro). */
   private think() {
     const { engine, opts, features: f, valid } = this
-    const counts = this.net.counts
-    let norm = 0
-    for (let j = 0; j < f.length; j++) { f[j] = Math.log1p(counts[this.featureIdx[j]]); norm += f[j] * f[j] }
-    norm = Math.sqrt(norm) || 1
-    for (let j = 0; j < f.length; j++) f[j] /= norm
+    this.computeFeatures()
 
     const placements = listPlacements(engine)
     valid.fill(0)
@@ -262,9 +344,15 @@ export class FlyAgent {
       this.lessonLeft = LESSON_PIECES - 1
     }
     this.guided = this.lessonLeft > 0 || opts.hintRate >= 1
-    const best = this.guided ? bestPlacement(engine)! : null
-    const chosen = this.macroReadout.act(f, valid, best ? placementIndex(best) : undefined)
-    if (best) this.macroReadout.imitate(placementIndex(best))
+    const best = this.guided || this.recorder ? bestPlacement(engine)! : null
+    if (this.recorder && best) {
+      // puntuación del maestro de cada colocación válida (para etiquetas suaves)
+      const scores = new Float32Array(N_PLACEMENTS).fill(-Infinity)
+      for (const p of placements) scores[placementIndex(p)] = p.score
+      this.recorder(f, placementIndex(best), valid, scores, this.map)
+    }
+    const chosen = this.macroReadout.act(f, valid, this.guided && best ? placementIndex(best) : undefined, this.map)
+    if (this.guided && best && opts.learnOnline) this.macroReadout.imitate(placementIndex(best))
     this.plan = placements.find((p) => placementIndex(p) === chosen) ?? placements[0]
     this.confidence = this.macroReadout.probs[chosen]
     const cols = Array(BOARD_COLS).fill(0)
@@ -294,34 +382,33 @@ export class FlyAgent {
     // ──────────────────────────────────────────────────────────────────────────
     if (opts.controlMode !== 'macro') {
       const f = this.features
-      const counts = net.counts
-      let norm = 0
-      for (let j = 0; j < f.length; j++) { f[j] = Math.log1p(counts[this.featureIdx[j]]); norm += f[j] * f[j] }
-      norm = Math.sqrt(norm) || 1
-      for (let j = 0; j < f.length; j++) f[j] /= norm
+      this.computeFeatures()
 
       // Las lecciones se cuentan por pieza (no por pulsación): 10 piezas seguidas guiadas.
       if (this.microNewPiece) {
         this.microNewPiece = false
+        this.microKeys = 0
         if (this.lessonLeft > 0) this.lessonLeft--
         else if (opts.hintRate > 0 && this.rng() < opts.hintRate / (LESSON_PIECES * Math.max(0.05, 1 - opts.hintRate))) {
           this.lessonLeft = LESSON_PIECES - 1
         }
         this.guided = this.lessonLeft > 0 || opts.hintRate >= 1
-        this.shadowPlan = this.guided || opts.shadowTeacher > 0 ? bestPlacement(engine) : null
+        this.shadowPlan = this.guided || opts.shadowTeacher > 0 || this.recorder ? bestPlacement(engine) : null
       }
 
       // Tecla que pulsaría el maestro ahora mismo (si hay lección o maestro de fondo).
       const teacherIdx = this.shadowPlan ? ACTIONS.indexOf(teacherAction(engine, this.shadowPlan)) : -1
 
       // Todas las 7 acciones físicas están disponibles libremente
-      const valid = new Uint8Array(ACTIONS.length).fill(1)
-      const chosenIdx = this.microReadout.act(f, valid, this.guided && teacherIdx >= 0 ? teacherIdx : undefined)
-      if (teacherIdx >= 0) {
+      const valid = ALL_KEYS
+      if (this.recorder && teacherIdx >= 0) this.recorder(f, teacherIdx, valid, null, this.map)
+      const chosenIdx = this.microReadout.act(f, valid, this.guided && teacherIdx >= 0 ? teacherIdx : undefined, this.map)
+      if (teacherIdx >= 0 && opts.learnOnline) {
         // En lección: copia completa. Fuera de lección: corrección débil del maestro de fondo.
         this.microReadout.imitate(teacherIdx, this.guided ? 1 : opts.shadowTeacher)
       }
-      const action = ACTIONS[chosenIdx]
+      // Tope de pulsaciones por pieza: si lleva demasiadas, la suelta (la lectura sigue aprendiendo igual).
+      const action: Action = ++this.microKeys > opts.maxKeysPerPiece ? 'hardDrop' : ACTIONS[chosenIdx]
 
       this.events = { cleared: 0, locked: false, over: false }
       if (action !== 'none') engine.applyAction(action)
@@ -340,7 +427,8 @@ export class FlyAgent {
           this.prevFeat = feat
         }
         if (this.events.over) reward -= TOP_OUT_PENALTY
-        this.microReadout.learn(reward)
+        if (opts.learnOnline) this.microReadout.learn(reward)
+        else this.microReadout.clearTrajectory()
         if (!this.guided) this.linesSolo += this.events.cleared
         feeling = this.feel(reward, this.events.over)
         this.pendingReward = feeling
@@ -428,7 +516,8 @@ export class FlyAgent {
         this.prevFeat = feat
       }
       if (this.events.over) reward -= TOP_OUT_PENALTY
-      this.macroReadout.learn(reward)
+      if (opts.learnOnline) this.macroReadout.learn(reward)
+      else this.macroReadout.clearTrajectory()
       if (!this.guided) this.linesSolo += this.events.cleared
       feeling = this.feel(reward, this.events.over)
       this.pendingReward = feeling
@@ -465,12 +554,20 @@ export class FlyAgent {
   endEpisode() {
     this.history.push({
       episode: this.episode, lines: this.engine.lines, linesSolo: this.linesSolo, pieces: this.engine.piecesPlaced,
-      decisions: this.decisions, reward: this.episodeReward,
+      decisions: this.decisions, reward: this.episodeReward, drill: this.isDrill,
     })
     if (this.history.length > 1000) {
       this.history.splice(0, this.history.length - 1000)
     }
     this.episode++
+    this.beginEpisode(undefined)
+  }
+
+  /**
+   * Empieza una partida nueva. `sel`: undefined = sorteo normal de ejercicio; 'same' = repetir el mapa actual;
+   * null = partida normal sin mapa; número = ese mapa (RANDOM_DRILL = aleatorio nuevo).
+   */
+  private beginEpisode(sel: number | 'same' | null | undefined) {
     this.linesSolo = 0
     this.plan = null
     this.thinkingLeft = 0
@@ -481,19 +578,53 @@ export class FlyAgent {
     this.shadowPlan = null
     this.microReadout.clearTrajectory()
     this.macroReadout.clearTrajectory()
+    this.featTrace.fill(0)
+    this.mapTrace.fill(0)
     this.engine.reset()
+    if (sel === undefined) this.startDrillMaybe()
+    else this.startWithMap(sel === 'same' ? this.currentMap : sel === null ? null : sel === RANDOM_DRILL || !DRILL_MAPS[sel] ? randomDrill(this.rng) : DRILL_MAPS[sel])
     // pendingReward se conserva: la mosca "siente" el top-out (amargo) al empezar la siguiente partida.
     this.episodeReward = 0
     this.decisions = 0
-    this.prevFeat = { holes: 0, aggHeight: 0 }
+  }
+
+  /** Reinicia la partida a mano (no cuenta en el historial). Ver beginEpisode para `sel`. */
+  restartEpisode(sel: number | 'same' | null) {
+    this.pendingReward = 0
+    this.beginEpisode(sel)
+  }
+
+  private startWithMap(map: DrillMap | null) {
+    const { engine } = this
+    this.isDrill = !!map
+    this.currentMap = map
+    this.drillName = map?.name ?? null
+    if (map) applyDrill(engine, map)
+    this.prevFeat = boardFeatures(engine.getObservation().board)
+  }
+
+  /**
+   * Ejercicio: rellena 1-4 filas del fondo dejando un hueco de 1-3 columnas de ancho, de modo que
+   * una o dos piezas bien puestas limpian líneas. Con probabilidad drillRate al empezar una partida.
+   */
+  private startDrillMaybe() {
+    const { opts } = this
+    const maps = opts.drillMaps
+    const drill = opts.drillRate > 0 && maps.length > 0 && this.rng() < opts.drillRate
+    let map: DrillMap | null = null
+    if (drill) {
+      const pick = maps[Math.floor(this.rng() * maps.length)]
+      map = pick === RANDOM_DRILL || !DRILL_MAPS[pick] ? randomDrill(this.rng) : DRILL_MAPS[pick]
+    }
+    this.startWithMap(map)
   }
 
   /** Estado aprendido: pesos KC→MBON + capa de lectura activa. */
   exportWeights(): SavedWeights {
     return {
       plastic: this.net.getPlasticWeights(),
-      W: Float32Array.from(this.readout.W),
-      b: Float32Array.from(this.readout.b),
+      readout: this.readout.getWeights(),
+      mode: this.opts.controlMode ?? 'micro',
       baseline: this.readout.baseline,
       episode: this.episode,
       history: this.history.slice(),
@@ -502,22 +633,20 @@ export class FlyAgent {
 
   /** Devuelve false si lo guardado no corresponde a este cerebro/lectura. */
   importWeights(s: SavedWeights): boolean {
-    if (s.plastic.length !== this.net.plasticCount) return false
+    if (!s.readout || s.plastic.length !== this.net.plasticCount) return false
+    const target = s.mode === 'macro' ? this.macroReadout : this.microReadout
+    if (!target.setWeights(s.readout)) return false
     this.net.setPlasticWeights(s.plastic)
-    if (s.W.length === this.microReadout.W.length) {
-      this.microReadout.W.set(s.W)
-      this.microReadout.b.set(s.b)
-      this.microReadout.baseline = s.baseline
-    } else if (s.W.length === this.macroReadout.W.length) {
-      this.macroReadout.W.set(s.W)
-      this.macroReadout.b.set(s.b)
-      this.macroReadout.baseline = s.baseline
-    } else {
-      return false
-    }
+    target.baseline = s.baseline
     this.episode = s.episode
     this.history.splice(0, this.history.length, ...s.history)
     return true
+  }
+
+  /** Carga solo una capa de lectura (pesos preentrenados por imitación). Devuelve false si no encaja. */
+  importReadout(w: ReadoutWeights): boolean {
+    const target = w.nOut === this.macroReadout.nOut ? this.macroReadout : this.microReadout
+    return target.setWeights(w)
   }
 
   /** Reinicia completamente el aprendizaje del agente a su estado virgen. */
@@ -539,7 +668,8 @@ export class FlyAgent {
     this.shadowPlan = null
     this.episodeReward = 0
     this.decisions = 0
-    this.prevFeat = { holes: 0, aggHeight: 0 }
+    this.featTrace.fill(0)
     this.engine.reset()
+    this.startDrillMaybe()
   }
 }

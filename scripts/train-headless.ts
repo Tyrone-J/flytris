@@ -6,6 +6,7 @@ import { parseBrainBin } from '../src/brain/lif'
 import { DEFAULT_AGENT, FlyAgent } from '../src/agent/agent'
 import { randomBaseline } from '../src/agent/baseline'
 import type { ConnectomeIO } from '../src/agent/io'
+import { deserializeReadout } from '../src/agent/readout'
 
 function arg(name: string, def: number): number {
   const i = process.argv.indexOf(`--${name}`)
@@ -22,7 +23,13 @@ const buf = readFileSync('public/connectome/brain.bin')
 const data = parseBrainBin(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
 const io = JSON.parse(readFileSync('public/connectome/io.json', 'utf8')) as ConnectomeIO
 
-const agent = new FlyAgent(data, io, { seed, controlMode, instantPlacement: true, thinkingSteps: 0, dropSteps: 0 })
+const agent = new FlyAgent(data, io, { seed, controlMode, instantPlacement: true, thinkingSteps: 0, dropSteps: 0, drillRate: arg('drill', 0) / 100 })
+const loadPath = process.argv.includes('--load') ? process.argv[process.argv.indexOf('--load') + 1] : null
+if (loadPath) {
+  const lb = readFileSync(loadPath)
+  const ok = agent.importReadout(deserializeReadout(lb.buffer.slice(lb.byteOffset, lb.byteOffset + lb.byteLength)))
+  console.log(`Pesos preentrenados ${loadPath}: ${ok ? 'cargados' : 'NO encajan'}`)
+}
 console.log(`Modo de control: ${controlMode}`)
 console.log(`Cerebro: ${data.n} neuronas, ${data.nnz} conexiones, ${agent.net.plasticCount} sinapsis KC→MBON plásticas, ${agent.readout.nIn} entradas a la lectura`)
 

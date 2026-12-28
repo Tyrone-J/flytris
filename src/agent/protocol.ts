@@ -1,14 +1,16 @@
 // Mensajes entre la UI y el worker que corre la mosca.
 
 import type { AgentOptions, DecisionResult, EpisodeStats } from './agent'
+import type { ReadoutWeights } from './readout'
 
 export type Mode = 'pause' | 'watch' | 'fast'
 export type ControlMode = 'micro' | 'macro'
 
 export interface SavedWeights {
   plastic: Float32Array
-  W: Float32Array
-  b: Float32Array
+  /** Capa de lectura del modo activo al guardar. */
+  readout: ReadoutWeights
+  mode: ControlMode
   baseline: number
   episode: number
   history: EpisodeStats[]
@@ -26,6 +28,8 @@ export interface Frame {
   lines: number
   linesSolo: number
   pieces: number
+  /** Mapa de entrenamiento de la partida actual, si lo hay. */
+  drillName: string | null
   history: EpisodeStats[]
   /** Spikes por neurona en la última ventana (para el cerebro 3D). */
   activity: Uint8Array
@@ -49,14 +53,20 @@ export type WorkerIn =
   | { type: 'shaping'; on: boolean }
   | { type: 'hint'; rate: number }
   | { type: 'shadow'; strength: number }
+  | { type: 'drill'; rate: number; maps?: number[] }
   | { type: 'speed'; paceMs: number; thinkSteps: number; dropSteps?: number }
   | { type: 'export' }
   | { type: 'import'; weights: SavedWeights }
   | { type: 'reset' }
+  | { type: 'loadPretrained'; file?: string }
+  | { type: 'saveAs'; name: string }
+  /** Reinicia la partida: 'same' repite el mapa actual, null partida normal, número = ese mapa. */
+  | { type: 'restart'; map: number | 'same' | null }
 
 export type WorkerOut =
   | { type: 'progress'; label: string; loaded: number; total: number }
   | { type: 'ready'; info: BrainInfo }
   | { type: 'frame'; frame: Frame }
-  | { type: 'weights'; weights: SavedWeights }
+  | { type: 'weights'; weights: SavedWeights; saveAs?: string }
   | { type: 'error'; message: string }
+  | { type: 'notice'; message: string }
