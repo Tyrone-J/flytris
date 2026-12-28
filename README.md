@@ -15,6 +15,13 @@ npm run data      # Descarga FlyWire + modelo 3D (~270 MB) y genera public/conne
 npm run dev       # Inicia la aplicación en http://localhost:5173
 ```
 
+En Linux y macOS, crea antes un entorno virtual. Sin él, `pip` suele negarse a instalar y puede no existir el comando `python`, que usa `npm run data`:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
 El conectoma, el modelo 3D y los pesos preentrenados **no están en el repositorio**:
 
 - `npm run data` descarga versiones fijas (commits concretos) de los datos, para que a todos les salga el mismo cerebro.

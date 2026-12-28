@@ -144,6 +144,7 @@ public/fly/
 
 # Python
 __pycache__/
+.venv/
 
 # Vite files
 vite.config.js.timestamp-*
