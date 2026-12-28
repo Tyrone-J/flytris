@@ -56,7 +56,7 @@ describe('Readout', () => {
     let ok = 0
     for (const s of data.slice(0, 100)) if (r.predict(idx, val, 1, null, s.map) === s.y) ok++
     expect(ok / 100).toBeGreaterThan(0.9)
-  })
+  }, 30_000) // entrena 3000 muestras: ~5 s, justo el límite por defecto de Vitest
 
   it('la imitación en vivo (SGD) sube la probabilidad de la tecla enseñada', () => {
     const rng = mulberry32(5)

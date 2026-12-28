@@ -47,7 +47,8 @@ button.on { background: #1d3448; border-color: var(--accent); }
 
 main {
   display: grid; gap: 12px;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  /* 520px: por debajo, el tablero (320px) no dejaba sitio a las estadísticas de su izquierda. */
+  grid-template-columns: minmax(0, 1.4fr) minmax(520px, 1fr);
   grid-template-areas: 'scene game' 'brain learning';
 }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-width: 0; }

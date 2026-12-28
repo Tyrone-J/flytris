@@ -16,7 +16,7 @@ export interface BrainData {
 export function parseBrainBin(buf: ArrayBuffer): BrainData {
   const dv = new DataView(buf)
   const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3))
-  if (magic !== 'FLY1') throw new Error(`brain.bin inválido (magic ${magic})`)
+  if (magic !== 'FLY1') throw new Error(`invalid brain.bin (magic ${magic})`)
   const n = dv.getUint32(4, true)
   const nnz = dv.getUint32(8, true)
   let off = 12
@@ -250,7 +250,7 @@ export class LifNetwork {
   }
 
   setPlasticWeights(ws: Float32Array) {
-    if (ws.length !== this.plasticEdges.length) throw new Error('pesos plásticos de tamaño distinto')
+    if (ws.length !== this.plasticEdges.length) throw new Error('plastic weights size mismatch')
     for (let j = 0; j < ws.length; j++) this.w[this.plasticEdges[j]] = ws[j]
   }
 

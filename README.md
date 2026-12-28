@@ -6,12 +6,19 @@ Una mosca de la fruta con su **conectoma biológico real** (FlyWire FAFB v783) j
 
 ## 🚀 Puesta en marcha
 
+Necesitas **Node.js 22.12 o superior** (22, 24 o 26+) y **Python 3.11 o superior**. Probado con Node 24 y Python 3.14.
+
 ```bash
 npm install
-python -m pip install pandas pyarrow numpy
-npm run data      # Descarga FlyWire + modelo 3D y genera public/connectome y public/fly
+python -m pip install -r requirements.txt
+npm run data      # Descarga FlyWire + modelo 3D (~270 MB) y genera public/connectome y public/fly
 npm run dev       # Inicia la aplicación en http://localhost:5173
 ```
+
+El conectoma, el modelo 3D y los pesos preentrenados **no están en el repositorio**:
+
+- `npm run data` descarga versiones fijas (commits concretos) de los datos, para que a todos les salga el mismo cerebro.
+- Sin pesos preentrenados la app funciona igual, pero la mosca empieza sin saber jugar. Para generarlos, usa `scripts/imitate.ts` (ver la tabla).
 
 ### Comandos útiles
 
@@ -38,7 +45,7 @@ Tablero (20×10) ──► Neuronas visuales retinotópicas Tm20 / Tm4 / Tm3 (ta
                           │
   Recompensa ──► Gusto dulce/azúcar + Neuronas PAM ──► Dopamina ──► Plasticidad sináptica KC→MBON
                           │
-  Neuronas descendentes (DN) + MBON + Proyección visual (VPN) ──► Capa de lectura entrenable
+  Actividad de las 50.000 neuronas + mapa retinotópico (retina, lóbulo óptico) ──► Capa de lectura entrenable
                           │
                  Decisión del Agente:
      ┌────────────────────┴────────────────────┐
@@ -72,8 +79,8 @@ Una tecla cada 100 ms                     Teclas hasta llegar al objetivo
 - **Modo Libre (Micro-teclas):** La mosca tiene **libertad absoluta** para evaluar y pulsar de forma independiente cualquiera de los **7 botones físicos** (`left`, `right`, `rotateCW`, `rotateCCW`, `softDrop`, `hardDrop`, `none`). Puede girar hacia un lado y luego hacia el otro para deshacer, empujar contra la pared o dejar caer la pieza con la gravedad.
 - **Aprendizaje por Trayectoria con Descuento Temporal ($\gamma = 0.95$):** En modo micro, un búfer registra la secuencia de teclas durante la caída de cada pieza; al bloquearse o limpiar líneas, la recompensa se retropropaga con descuento a todas las acciones que contribuyeron a la jugada.
 - **Modo Colocación:** el cerebro decide una vez por pieza la columna y el giro (48 opciones) y la mosca pulsa las teclas para llegar ahí. Aprende más rápido porque la recompensa es por decisión.
-- **Lectura de todo el cerebro:** la capa de lectura ve la actividad de las ~48k neuronas no visuales. Con solo DN+MBON+VPN casi no llegaba información del tablero (`scripts/compare-brains.ts`: decodificar qué mitad está más llena pasa del 68% al 94%). El cerebro completo de 138k neuronas **no** aporta más información y es 2,7× más lento, por eso se mantiene el subconjunto de 50k.
-- **Lectura con capa oculta y entrada dispersa (`src/agent/readout.ts`):** 48k entradas → 128 unidades ReLU → salidas. La relación "pieza + tablero → tecla" no es lineal; como solo ~1-2k neuronas disparan por ventana, el cálculo recorre solo las activas. Además ve una **memoria corta** (traza de spikes con decaimiento 0,5 por ventana) para saber qué acaba de hacer.
+- **Lectura de todo el cerebro:** la capa de lectura ve la actividad de las 50.000 neuronas, incluidas las visuales de entrada (sin ellas la forma de la pieza casi no se distingue y la mosca no puede jugar). Con solo DN+MBON+VPN casi no llegaba información del tablero (`scripts/compare-brains.ts`: decodificar qué mitad está más llena pasa del 68% al 94%). El cerebro completo de 138k neuronas **no** aporta más información y es 2,7× más lento, por eso se mantiene el subconjunto de 50k.
+- **Lectura con capa oculta y entrada dispersa (`src/agent/readout.ts`):** 50k entradas → 128 unidades ReLU → salidas. La relación "pieza + tablero → tecla" no es lineal; como solo ~1-2k neuronas disparan por ventana, el cálculo recorre solo las activas. Además ve una **memoria corta** (traza de spikes con decaimiento 0,5 por ventana) para saber qué acaba de hacer.
 - **Imitación offline (`scripts/imitate.ts`):** graba (actividad → decisión del maestro) mientras juega, entrena en lote con Adam y, en vueltas siguientes, conduce la mosca y el maestro solo etiqueta (DAgger). Los pesos van a `public/weights/<modo>.bin` y la app los usa como punto de partida.
 - **Lectura convolucional (`src/agent/readout.ts`):** además de la rama global, una rama conv (3×3 ×16 → 3×3 ×32) lee un mapa retinotópico de 4 canales × 20 × 10: retina (tablero, pieza, sombra) y las ~16k neuronas del lóbulo óptico con campo receptivo conocido (`rf` en `io.json`, calculado por `build_connectome.py` a partir de sus sinapsis directas desde la retina). Aprende "forma + hueco" una sola vez para todas las posiciones. Los pesos antiguos (sin rama conv) se cargan igual, con la rama conv a cero.
 - **Moscas con nombre (`🪰 Flies`):** guarda la mosca actual con un nombre en IndexedDB, carga una guardada o una preentrenada (`public/weights/manifest.json`, lo escribe `scripts/imitate.ts`). Así entrenar otra mosca no borra la buena. El autoguardado sigue escribiendo en "latest".
@@ -102,9 +109,23 @@ Una tecla cada 100 ms                     Teclas hasta llegar al objetivo
 ### 6. Cero Fugas de Memoria y Autoguardado Inteligente Doble
 - **Ring Buffer Estático:** La trayectoria de decisiones utiliza un búfer circular fijo de 32 ranuras con **cero asignaciones de memoria nuevas** en tiempo de ejecución.
 - **Prevención de congelamiento OOM:** Tráfico de red reducido en segundo plano y pausas de respiración para el recolector de basura.
-- **Autoguardado Seguro:** Guarda automáticamente en IndexedDB cada **45 segundos** y además **cada 25 partidas completadas**, garantizando que el aprendizaje nunca se pierda.
+- **Autoguardado Seguro:** Guarda automáticamente en IndexedDB cada **45 segundos** y además **cada 25 partidas completadas**. Guarda lo aprendido en los dos modos de control (Teclas libres y Colocación).
 
 Para un desglose técnico detallado de todas las modificaciones y archivos, consulta el archivo [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## 📊 Resultados
+
+Líneas por partida jugando sola, sin maestro ni ejercicios:
+
+| Jugador | Líneas por partida |
+|---|---|
+| Mosca en modo Colocación (preentrenada, 3 × 3000 piezas) | ~0,5 |
+| Mosca en modo Teclas libres (preentrenada, 3 × 700 piezas) | ~0,1 |
+| Colocaciones al azar (300 partidas) | ~0,01 |
+
+Aprende y supera claramente al azar, pero **todavía juega mal**: el maestro clásico limpia unas 190 líneas en 500 piezas y casi nunca pierde.
 
 ---
 
@@ -118,7 +139,11 @@ Para un desglose técnico detallado de todas las modificaciones y archivos, cons
 
 ## 📄 Datos y Licencias
 
-- **Conectoma FlyWire FAFB v783**: Dorkenwald et al. 2024 y Schlegel et al. 2024 (*Nature*). Términos en [codex.flywire.ai](https://codex.flywire.ai).
-- **Parámetros Biofísicos**: Shiu et al. 2024, *Nature* ([github.com/philshiu/Drosophila_brain_model](https://github.com/philshiu/Drosophila_brain_model), GPL-2.0).
-- **Modelo 3D de la Mosca**: flybody, Vaxenburg et al. ([github.com/TuragaLab/flybody](https://github.com/TuragaLab/flybody), Apache-2.0).
-- **Motor de Tetris**: Adaptación Guideline oficial SRS en TypeScript (`src/tetris/engine.ts`).
+El código de este repositorio se publica con licencia [MIT](LICENSE). La licencia no cubre los datos de terceros, que no están incluidos: `npm run data` los descarga de sus fuentes originales, y cada uno tiene sus propias condiciones.
+
+- **Conectoma FlyWire FAFB v783**: [Dorkenwald et al. 2024](https://doi.org/10.1038/s41586-024-07558-y) y [Schlegel et al. 2024](https://doi.org/10.1038/s41586-024-07686-5) (*Nature*). Las [normas de FlyWire](https://flywire.ai/guidelines) indican CC BY-NC 4.0 (uso no comercial) y el [registro de Zenodo](https://zenodo.org/records/10676866), CC BY 4.0. Las [anotaciones](https://github.com/flyconnectome/flywire_annotations) no indican licencia. Consúltalo con ellos antes de redistribuir `public/connectome/` (por ejemplo, en una demo en línea) o de darle un uso comercial.
+- **Modelo y parámetros biofísicos**: [Shiu et al. 2024](https://doi.org/10.1038/s41586-024-07763-9), *Nature* ([github.com/philshiu/Drosophila_brain_model](https://github.com/philshiu/Drosophila_brain_model), MIT, © 2023 Philip Shiu y Nico Spiller).
+- **Modelo 3D de la mosca**: flybody, [Vaxenburg et al. 2025](https://doi.org/10.1038/s41586-025-09029-4), *Nature* ([github.com/TuragaLab/flybody](https://github.com/TuragaLab/flybody), Apache-2.0).
+- **Motor de Tetris**: TypeScript, con rotación SRS (`src/tetris/engine.ts`). Sale de un juego anterior de Jhinta, en cuyas primeras versiones colaboró [jdkrx](https://github.com/jdkrx).
+
+Proyecto experimental sin relación con The Tetris Company ni con TETR.IO, ni respaldado por ellos. Tetris es una marca registrada de sus propietarios.

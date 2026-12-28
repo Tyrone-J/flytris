@@ -5,6 +5,7 @@ import { memo, useMemo, useRef, type MutableRefObject } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
+import { fetchAsset } from '../fetchAsset'
 
 export interface NeuronCloud {
   n: number
@@ -18,9 +19,7 @@ const GROUP_COLORS = ['#3d4a66', '#4da3ff', '#a06bff', '#ff5fd6', '#ffcc33', '#3
   .map((c) => new THREE.Color(c))
 
 export async function loadNeurons(): Promise<NeuronCloud> {
-  const res = await fetch(`${import.meta.env.BASE_URL}connectome/neurons.bin`)
-  if (!res.ok) throw new Error('Could not load neurons.bin; run "npm run data"')
-  const buf = await res.arrayBuffer()
+  const buf = await (await fetchAsset('connectome/neurons.bin')).arrayBuffer()
   const dv = new DataView(buf)
   const n = dv.getUint32(4, true)
   const positions = new Float32Array(buf, 8, n * 3)

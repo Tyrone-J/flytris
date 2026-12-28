@@ -265,7 +265,7 @@ export function App() {
           <button
             className={soundOn ? 'on' : ''}
             onClick={toggleSound}
-            title="Efectos de sonido estilo TETR.IO / Tetris (girar, mover, bloquear, limpiar línea)"
+            title="Sound effects (rotate, move, lock, line clear)"
           >
             {soundOn ? '🔊 Audio' : '🔇 Muted'}
           </button>
@@ -275,14 +275,14 @@ export function App() {
             className="danger-btn"
             disabled={!ready}
             onClick={async () => {
-              if (window.confirm('¿Reiniciar el aprendizaje de la mosca desde cero? Se borrarán los pesos guardados y el historial para comenzar un entrenamiento limpio.')) {
+              if (window.confirm('Reset everything the fly has learned? This deletes the autosaved weights and the history. Flies saved with a name are kept.')) {
                 await clearWeights().catch(() => {})
                 lastSavedEpisode.current = 0
                 send({ type: 'reset' })
-                setNotice('Cerebro reiniciado a estado virgen')
+                setNotice('Brain reset: the fly starts from scratch')
               }
             }}
-            title="Reiniciar cerebro a 0 (borra pesos acumulados e historial de IndexedDB)"
+            title="Start from scratch (deletes the autosaved weights and history)"
           >
             🔄 Reset
           </button>

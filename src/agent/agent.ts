@@ -619,13 +619,15 @@ export class FlyAgent {
     this.startWithMap(map)
   }
 
-  /** Estado aprendido: pesos KC→MBON + capa de lectura activa. */
-  exportWeights(): SavedWeights {
+  /** Estado aprendido: pesos KC→MBON + capa de lectura activa y, con `bothModes`, también la del otro modo. */
+  exportWeights(bothModes = false): SavedWeights {
+    const other = this.readout === this.macroReadout ? this.microReadout : this.macroReadout
     return {
       plastic: this.net.getPlasticWeights(),
       readout: this.readout.getWeights(),
       mode: this.opts.controlMode ?? 'micro',
       baseline: this.readout.baseline,
+      ...(bothModes && { other: { readout: other.getWeights(), baseline: other.baseline } }),
       episode: this.episode,
       history: this.history.slice(),
     }
@@ -634,8 +636,9 @@ export class FlyAgent {
   /** Devuelve false si lo guardado no corresponde a este cerebro/lectura. */
   importWeights(s: SavedWeights): boolean {
     if (!s.readout || s.plastic.length !== this.net.plasticCount) return false
-    const target = s.mode === 'macro' ? this.macroReadout : this.microReadout
+    const [target, other] = s.mode === 'macro' ? [this.macroReadout, this.microReadout] : [this.microReadout, this.macroReadout]
     if (!target.setWeights(s.readout)) return false
+    if (s.other && other.setWeights(s.other.readout)) other.baseline = s.other.baseline
     this.net.setPlasticWeights(s.plastic)
     target.baseline = s.baseline
     this.episode = s.episode

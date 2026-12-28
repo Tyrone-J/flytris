@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js'
+import { fetchAsset } from '../fetchAsset'
 import type { Action } from '../tetris/engine'
 import { ACTION_INFO } from '../ui/actions'
 
@@ -53,7 +54,7 @@ function makeMaterial(name: string, rgba: number[], shininess: number): THREE.Ma
 
 async function buildFly() {
   const base = import.meta.env.BASE_URL
-  const text = await (await fetch(`${base}fly/fruitfly.xml`)).text()
+  const text = await (await fetchAsset('fly/fruitfly.xml')).text()
   const doc = new DOMParser().parseFromString(text, 'application/xml')
 
   const materials = new Map<string, THREE.Material>()
@@ -181,7 +182,7 @@ export function FlyModel({ action, pressSeq, cleared, onReady, onTap }: Props) {
       for (const [name, g] of f.bodies) baseQuats.current.set(name, g.quaternion.clone())
       setFly(f)
       onReady(f.clawPositions)
-    })
+    }).catch((e) => console.error(e))
     return () => { alive = false }
   }, [onReady])
 

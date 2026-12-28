@@ -4,11 +4,22 @@ import { deserializeReadout } from './readout'
 import { FlyAgent, type DecisionResult } from './agent'
 import { randomBaseline } from './baseline'
 import type { ConnectomeIO } from './io'
-import type { Frame, Mode, WorkerIn, WorkerOut } from './protocol'
+import type { Frame, Mode, SavedWeights, WorkerIn, WorkerOut } from './protocol'
+import { fetchAsset } from '../fetchAsset'
 
 const scope = self as unknown as DedicatedWorkerGlobalScope
-const post = (m: WorkerOut) =>
-  m.type === 'frame' ? scope.postMessage(m, [m.frame.activity.buffer]) : scope.postMessage(m)
+
+/** Memoria de los pesos exportados. Son copias recién hechas de decenas de MB: se transfieren, no se clonan. */
+function weightBuffers({ plastic, readout, other }: SavedWeights): ArrayBufferLike[] {
+  const parts = [{ plastic }, readout, readout.conv, other?.readout, other?.readout.conv]
+  return parts.flatMap((p) => Object.values(p ?? {})).filter((v) => v instanceof Float32Array).map((v) => v.buffer)
+}
+
+const post = (m: WorkerOut) => {
+  if (m.type === 'frame') scope.postMessage(m, [m.frame.activity.buffer])
+  else if (m.type === 'weights') scope.postMessage(m, weightBuffers(m.weights) as Transferable[])
+  else scope.postMessage(m)
+}
 
 let agent: FlyAgent | null = null
 let mode: Mode = 'pause'
@@ -19,9 +30,8 @@ let rateCount = 0
 let rateT0 = performance.now()
 let dps = 0
 
-async function fetchWithProgress(url: string, label: string): Promise<ArrayBuffer> {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`Could not load ${url} (${res.status}). Did you run "npm run data"?`)
+async function fetchWithProgress(path: string, label: string): Promise<ArrayBuffer> {
+  const res = await fetchAsset(path)
   const totalBytes = Number(res.headers.get('content-length') ?? 0)
   if (!res.body) return res.arrayBuffer()
   const reader = res.body.getReader()
@@ -138,10 +148,9 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
   try {
     switch (msg.type) {
       case 'init': {
-        const base = import.meta.env.BASE_URL
-        const ioBuf = await fetchWithProgress(`${base}connectome/io.json`, 'Neuron annotations')
+        const ioBuf = await fetchWithProgress('connectome/io.json', 'Neuron annotations')
         const io = JSON.parse(new TextDecoder().decode(ioBuf)) as ConnectomeIO
-        const bin = await fetchWithProgress(`${base}connectome/brain.bin`, 'Connectome (synapses)')
+        const bin = await fetchWithProgress('connectome/brain.bin', 'Connectome (synapses)')
         post({ type: 'progress', label: 'Building the neural network', loaded: 0, total: 0 })
         agent = new FlyAgent(parseBrainBin(bin), io, {
           thinkingSteps: userThinkSteps,
@@ -152,11 +161,9 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         // llega después desde la UI y tiene prioridad.
         for (const m of ['micro', 'macro'] as const) {
           try {
-            const r = await fetch(`${base}weights/${m}.bin`)
-            if (r.ok) {
-              const ok = agent.importReadout(deserializeReadout(await r.arrayBuffer()))
-              console.info(`pretrained ${m} readout: ${ok ? 'loaded' : 'shape mismatch, ignored'}`)
-            }
+            const r = await fetchAsset(`weights/${m}.bin`)
+            const ok = agent.importReadout(deserializeReadout(await r.arrayBuffer()))
+            console.info(`pretrained ${m} readout: ${ok ? 'loaded' : 'shape mismatch, ignored'}`)
           } catch { /* sin pesos preentrenados */ }
         }
         const baseline = randomBaseline(30, agent.opts.windowMs, agent.opts.gravityMs)
@@ -208,7 +215,7 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         }
         break
       case 'export':
-        if (agent) post({ type: 'weights', weights: agent.exportWeights() })
+        if (agent) post({ type: 'weights', weights: agent.exportWeights(true) })
         break
       case 'import':
         if (agent) {
@@ -226,8 +233,8 @@ scope.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         if (!agent) break
         const m = agent.opts.controlMode ?? 'micro'
         const file = msg.file ?? `${m}.bin`
-        const r = await fetch(`${import.meta.env.BASE_URL}weights/${file}`)
-        if (!r.ok) { post({ type: 'notice', message: `No pretrained weights file ${file} (run scripts/imitate.ts --mode ${m})` }); break }
+        const r = await fetchAsset(`weights/${file}`).catch(() => null)
+        if (!r) { post({ type: 'notice', message: `No pretrained weights file ${file} (run scripts/imitate.ts --mode ${m})` }); break }
         const w = deserializeReadout(await r.arrayBuffer())
         const ok = agent.importReadout(w)
         const target = w.nOut === agent.macroReadout.nOut ? 'Placement' : 'Free keys'

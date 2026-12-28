@@ -470,7 +470,7 @@ export function serializeReadout(w: ReadoutWeights): ArrayBuffer {
 export function deserializeReadout(buf: ArrayBuffer): ReadoutWeights {
   const dv = new DataView(buf)
   const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3))
-  if (magic !== MAGIC) throw new Error(`pesos inválidos (magic ${magic})`)
+  if (magic !== MAGIC) throw new Error(`invalid weights file (magic ${magic})`)
   const ver = dv.getUint32(4, true)
   const nIn = dv.getUint32(8, true), hidden = dv.getUint32(12, true), nOut = dv.getUint32(16, true)
   let off = ver === 2 ? 40 : 20

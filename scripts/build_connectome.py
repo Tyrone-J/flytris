@@ -25,10 +25,15 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 OUT = ROOT / "public" / "connectome"
 
+# Commits fijos, no `main`: las anotaciones siguen cambiando. El 2026-09-29 se dividió la etiqueta "sugar/water"
+# y el grupo de azúcar quedaba vacío. Además, otras etiquetas pueden dar otro subconjunto de neuronas, y los
+# pesos entrenados con el anterior dejarían de servir sin dar ningún error.
+SHIU = "https://raw.githubusercontent.com/philshiu/Drosophila_brain_model/91bdd1e7dcf193f3e7ca5a8933497fcef63b7960"
+ANNOTATIONS = "https://raw.githubusercontent.com/flyconnectome/flywire_annotations/17fc57722002e1a7d38cdd0c89ac382bf92718da"
 SOURCES = {
-    "Completeness_783.csv": "https://raw.githubusercontent.com/philshiu/Drosophila_brain_model/main/Completeness_783.csv",
-    "Connectivity_783.parquet": "https://raw.githubusercontent.com/philshiu/Drosophila_brain_model/main/Connectivity_783.parquet",
-    "annotations.tsv": "https://raw.githubusercontent.com/flyconnectome/flywire_annotations/main/supplemental_files/Supplemental_file1_neuron_annotations.tsv",
+    "Completeness_783.csv": f"{SHIU}/Completeness_783.csv",
+    "Connectivity_783.parquet": f"{SHIU}/Connectivity_783.parquet",
+    "annotations.tsv": f"{ANNOTATIONS}/supplemental_files/Supplemental_file1_neuron_annotations.tsv",
 }
 
 GRID_ROWS, GRID_COLS = 20, 10
@@ -130,6 +135,9 @@ def main() -> None:
     ap.add_argument("--probe", action="store_true", help="exporta el cerebro completo a data/probe/ para scripts/probe-visual.ts")
     ap.add_argument("--out", type=str, default=None, help="carpeta de salida (por defecto public/connectome)")
     args = ap.parse_args()
+    # En Windows, con la salida redirigida, la consola usa cp1252 y los "→" de los mensajes abortaban el script.
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     global OUT
     if args.out:
         OUT = Path(args.out)
@@ -183,7 +191,8 @@ def main() -> None:
     for k, v in groups.items():
         print(f"  grupo {k:7s}: {len(v)} neuronas")
         if len(v) == 0:
-            fail(f"el grupo {k} está vacío; revisa las etiquetas de anotación")
+            fail(f"el grupo {k} está vacío: las anotaciones de data/raw/annotations.tsv no son las esperadas; "
+                 "borra ese archivo y vuelve a ejecutar el script para descargar la versión fijada en SOURCES")
 
     retina_idx = np.unique([i for g in retinas.values() for ids in g.values() for i in ids])
     inputs = np.unique(np.concatenate([retina_idx, groups["sugar"], groups["bitter"]]))

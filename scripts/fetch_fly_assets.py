@@ -7,7 +7,8 @@ import re
 import urllib.request
 from pathlib import Path
 
-REPO = "https://raw.githubusercontent.com/TuragaLab/flybody/main/flybody/fruitfly/assets"
+# Commit fijo para que todos descarguen el mismo modelo.
+REPO = "https://raw.githubusercontent.com/TuragaLab/flybody/d015e9bfe441bd90ae431bac24c55cb74bdbce26/flybody/fruitfly/assets"
 OUT = Path(__file__).resolve().parent.parent / "public" / "fly"
 
 

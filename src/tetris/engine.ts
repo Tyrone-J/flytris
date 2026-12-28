@@ -1,4 +1,4 @@
-// Motor de Tetris sin React, extraído de reference/TetrisGameRefactor.tsx.
+// Motor de Tetris sin React, extraído de un juego anterior de Jhinta con jdkrx (https://github.com/jdkrx).
 // Añade tick() con gravedad y lock delay, callbacks y observaciones para el agente.
 
 export const BOARD_COLS = 10

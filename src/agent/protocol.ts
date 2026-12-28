@@ -12,6 +12,11 @@ export interface SavedWeights {
   readout: ReadoutWeights
   mode: ControlMode
   baseline: number
+  /**
+   * Lectura del otro modo de control. Va en el autoguardado: sin ella, guardar en un modo borraba lo aprendido
+   * en el otro. No está en las moscas con nombre (son de un solo modo) ni en guardados antiguos.
+   */
+  other?: { readout: ReadoutWeights; baseline: number }
   episode: number
   history: EpisodeStats[]
 }
